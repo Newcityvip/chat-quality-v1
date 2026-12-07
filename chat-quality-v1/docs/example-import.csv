@@ -1,0 +1,4 @@
+Session ID,Conversation URL,Workspace,Bot,Team,Assignee,Tags,Conversation Status,Closed by,Close role,Created at,Assigned time,First Response Time,Closed time,CSAT
+DEMO-001,https://example.invalid/conversation/DEMO-001,Demo,Brand A,Support,Agent A,Technical,Closed,Agent A,Staff,2026-12-06 10:00:00,2026-12-06 10:00:00,45s,2026-12-06 10:12:00,5
+DEMO-002,https://example.invalid/conversation/DEMO-002,Demo,Brand A,Support,Agent B,Account,Closed,Agent B,Staff,2026-12-06 10:15:00,2026-12-06 10:16:00,1m 20s,2026-12-06 10:22:00,3
+DEMO-003,https://example.invalid/conversation/DEMO-003,Demo,Brand B,Support,Agent A,General,Closed,Agent A,Staff,2026-12-06 11:00:00,2026-12-06 11:00:00,20s,2026-12-06 11:08:00,4
