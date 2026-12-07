@@ -1,11 +1,14 @@
 const fs=require('node:fs'),vm=require('node:vm'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{test}=require('node:test');
 function app(){
  const log=[];
- const store=new Map(),props=new Map();let initialKey;let clock=Date.parse('2026-12-07T09:00:00Z');class TestDate extends Date{constructor(...args){super(...(args.length?args:[clock+=100]));}}
+ const store=new Map(),props=new Map();let initialKey,activeSheet;let clock=Date.parse('2026-12-07T09:00:00Z');class TestDate extends Date{constructor(...args){super(...(args.length?args:[clock+=100]));}}
  function sheet(){const cells=[];return {cells,getLastColumn:()=>Math.max(0,...cells.map(r=>r.length)),getMaxColumns:()=>26,getLastRow:()=>cells.length,getMaxRows:()=>1000,insertRowsAfter(){},setFrozenRows(){},getRange(row,col,count,width){return {setNumberFormat(){return this},getValues(){return Array.from({length:count},(_,i)=>Array.from({length:width},(_,j)=>cells[row-1+i]?.[col-1+j]??''))},setValues(v){v.forEach((r,i)=>{cells[row-1+i]??=[];r.forEach((x,j)=>cells[row-1+i][col-1+j]=x);});}}},getDataRange(){return {getValues:()=>cells.length?cells.map(r=>r.slice()):[['']]}}};}
  const ss={getId:()=> 'test',getSheetByName:n=>store.get(n),insertSheet:n=>{const s=sheet();store.set(n,s);return s;}};
- const ctx=vm.createContext({Date:TestDate,SpreadsheetApp:{getActiveSpreadsheet:()=>ss,openById:()=>ss,flush(){},getUi:()=>({showModalDialog(html){initialKey=html.match(/value="([a-f0-9]{64})"/)[1];}})},HtmlService:{createHtmlOutput:s=>s},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},Utilities:{getUuid:()=>crypto.randomUUID(),computeDigest:(a,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}},LockService:{getScriptLock:()=>({waitLock(){},hasLock:()=>true,releaseLock(){}})},console:{log:s=>log.push(s)}});
- vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);ctx.setupDatabase_();const admin=initialKey, names=new Map([[admin,'admin']]);
+ activeSheet=ss;
+ const htmlCalls=[];
+ const htmlOutput={setTitle(...args){htmlCalls.push(['title',...args]);return this;},addMetaTag(...args){htmlCalls.push(['meta',...args]);return this;},setFaviconUrl(...args){htmlCalls.push(['favicon',...args]);return this;}};
+ const ctx=vm.createContext({Date:TestDate,SpreadsheetApp:{getActiveSpreadsheet:()=>activeSheet,openById:()=>ss,flush(){},getUi:()=>({showModalDialog(html){initialKey=html.match(/value="([a-f0-9]{64})"/)[1];}})},HtmlService:{createHtmlOutput:s=>s,createHtmlOutputFromFile(name){htmlCalls.push(['file',name]);return htmlOutput;}},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},Utilities:{getUuid:()=>crypto.randomUUID(),computeDigest:(a,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}},LockService:{getScriptLock:()=>({waitLock(){},hasLock:()=>true,releaseLock(){}})},console:{log:s=>log.push(s)}});
+ vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);ctx.setupDatabase();const admin=initialKey, names=new Map([[admin,'admin']]);
  function invoke(request){return JSON.parse(JSON.stringify(ctx.rpc(request)));}
  function call(key,action,data){return invoke({key,username:names.get(key)||'invalid',action,data});}
  function ok(key,action,data){
@@ -15,7 +18,7 @@ function app(){
   return r.result;
  }
  function fail(key,action,data){assert.equal(call(key,action,data).ok,false);}
- return {admin,ok,fail,ctx,store,props,invoke,log,names,advance:milliseconds=>{clock+=milliseconds;}};
+ return {admin,ok,fail,ctx,store,props,invoke,log,names,htmlCalls,setActiveSheet:value=>{activeSheet=value;},advance:milliseconds=>{clock+=milliseconds;}};
 }
 const chat=(id,assignee='Agent A')=>({id,assignee,status:'Closed',team:'Support',createdAt:'2026-12-07T08:00:00Z',url:'https://example.test/chat/'+id});
 test('end-to-end import, sample, review, approval, coaching and permissions',()=>{
@@ -96,16 +99,16 @@ test('populated V1 schema migrates additively and repeatably; compatibility flag
  for(const [name,width] of Object.entries(widths))for(const row of store.get(name).cells)row.length=width;
  const data=()=>Object.fromEntries([...store].map(([name,sheet])=>[name,sheet.cells.map(row=>row.slice(0,widths[name]??row.length))]));
  const before=data();
- assert.equal(ctx.preflightV11_().usernamesToAssign,3);
+ assert.equal(ctx.preflightV11().usernamesToAssign,3);
  assert.deepEqual(data(),before);
- assert.equal(ctx.migrateV11_().usernamesToAssign,3);
+ assert.equal(ctx.migrateV11().usernamesToAssign,3);
  assert.deepEqual(data(),before);
  assert.equal(store.get('Users').cells[4]?.[5],undefined);
  assert.equal(store.get('Users').cells[3][5],'hossain-2');
  assert.equal(invoke({username:'admin',key:admin,action:'load'}).ok,true);
  assert.equal(invoke({username:'hossain',key:hossain,action:'load'}).result.reviews[0].id,review.id);
- assert.equal(ctx.migrateV11_().usernamesToAssign,0);
- assert.equal(ctx.preflightV11_().columnsToAdd.length,0);
+ assert.equal(ctx.migrateV11().usernamesToAssign,0);
+ assert.equal(ctx.preflightV11().columnsToAdd.length,0);
  assert.deepEqual(data(),before);
  assert.equal(invoke({key:admin,action:'load'}).ok,false);
  props.set('V11_LEGACY_KEY_ONLY','true');
@@ -116,15 +119,15 @@ test('populated V1 schema migrates additively and repeatably; compatibility flag
 });
 test('migration preflight detects unexpected headers and duplicates without updating cells',()=>{
  const {admin,ok,ctx,store}=app();
- assert.equal(ctx.preflightV11_().usernamesToAssign,0);
+ assert.equal(ctx.preflightV11().usernamesToAssign,0);
  ok(admin,'addUser',{name:'One',role:'reviewer'});
  const cells=store.get('Users').cells;
  cells[2][5]='ADMIN';
- assert.throws(()=>ctx.migrateV11_(),/duplicate username/);
+ assert.throws(()=>ctx.migrateV11(),/duplicate username/);
  assert.equal(cells[2][5],'ADMIN');
  cells[2][5]='one';
  store.get('Reviews').cells[0][1]='unknown';
- assert.throws(()=>ctx.preflightV11_(),/Unexpected schema: Reviews/);
+ assert.throws(()=>ctx.preflightV11(),/Unexpected schema: Reviews/);
 });
 test('results stay partitioned and CSV export uses server permissions and literal cells',()=>{
  const {admin,ok,fail,ctx}=app();
@@ -216,5 +219,40 @@ test('public RPC ignores claimed roles and cannot invoke editor migration',()=>{
  for(const action of ['import','sample','approve','coach','closeCoach','userAccess','addUser','rubric','exportReviews']){
   assert.equal(invoke({username:'scope-test',key,role:'admin',action,data:{role:'admin'}}).error,'Permission denied',action);
  }
- assert.equal(invoke({username:'admin',key:admin,action:'migrateV11_'}).error,'Unknown action');
+ for(const action of ['preflightV11','migrateV11','setupDatabase'])assert.equal(invoke({username:'admin',key:admin,action}).error,'Unknown action');
+});
+
+test('editor operations require the configured bound spreadsheet before reading or writing it',()=>{
+ const {ctx,setActiveSheet,props,log}=app();
+ for(const sheet of [null,{getId:()=> 'different-sheet'}]){
+  setActiveSheet(sheet);
+  for(const fn of ['preflightV11','migrateV11','setupDatabase'])assert.throws(()=>ctx[fn](),/configured private spreadsheet/);
+ }
+ assert.equal(props.get('DB_ID'),'test');
+ assert.equal(log.length,0);
+});
+test('Apps Script hosted UI sets real HtmlOutput viewport and absolute favicon metadata',()=>{
+ const {ctx,htmlCalls}=app();
+ ctx.doGet();
+ assert.deepEqual(htmlCalls,[
+  ['file','Index'],['title','Service Quality | Quality Assurance & Coaching'],
+  ['meta','viewport','width=device-width,initial-scale=1'],
+  ['favicon','https://newcityvip.github.io/chat-quality-v1/favicon.svg'],
+ ]);
+});
+
+test('temporary key-only compatibility preserves the V1 Rotate / enable action',()=>{
+ const {admin,ok,invoke,props}=app();
+ const key=ok(admin,'addUser',{name:'Legacy Reviewer',role:'reviewer'}).key;
+ const id=ok(key,'load').user.id;
+ ok(admin,'userAccess',{id,mode:'disable'});
+ const request={key:admin,action:'userAccess',data:{id,mode:'rotate'}};
+ assert.equal(invoke(request).ok,false);
+ props.set('V11_LEGACY_KEY_ONLY','true');
+ const rotated=invoke(request).result.key;
+ assert.equal(invoke({key:rotated,action:'load'}).result.user.id,id);
+ assert.equal(invoke({username:'legacy-reviewer',key,action:'load'}).ok,false);
+ props.delete('V11_LEGACY_KEY_ONLY');
+ assert.equal(invoke({key:rotated,action:'load'}).ok,false);
+ assert.equal(invoke({username:'legacy-reviewer',key:rotated,action:'load'}).result.user.id,id);
 });

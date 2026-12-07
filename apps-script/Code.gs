@@ -69,27 +69,40 @@ function databaseUpgrade_(ss,{fresh=false,apply=false}={}){
  if(apply)applySchema_(ss,plan,users);
  return {columnsToAdd:plan.filter(entry=>entry.width<entry.columns.length).map(entry=>entry.name),usernamesToAssign:users.length};
 }
-function preflightV11_(){
- const result=databaseUpgrade_(db_());
+// Named editor entry points are selectable in the Apps Script toolbar.
+function preflightV11(){return preflightV11_(boundDatabase_());}
+function migrateV11(){return migrateV11_(boundDatabase_());}
+function setupDatabase(){return setupDatabase_(boundDatabase_(true));}
+
+function boundDatabase_(initialSetup=false){
+ // Apps Script does not provide an active bound spreadsheet to web-app executions.
+ const ss=SpreadsheetApp.getActiveSpreadsheet();
+ const id=PropertiesService.getScriptProperties().getProperty('DB_ID');
+ if(!ss||(!id&&!initialSetup)||(id&&ss.getId()!==id)){
+  throw Error('Run this function in the Apps Script editor opened from the configured private spreadsheet.');
+ }
+ return ss;
+}
+function preflightV11_(ss){
+ const result=databaseUpgrade_(ss);
  console.log(JSON.stringify(result));
  return result;
 }
-function migrateV11_(){
+function migrateV11_(ss){
  const lock=LockService.getScriptLock();
  lock.waitLock(20000);
  try{
-  const result=databaseUpgrade_(db_(),{apply:true});
+  const result=databaseUpgrade_(ss,{apply:true});
   SpreadsheetApp.flush();
   console.log(JSON.stringify(result));
   return result;
  }finally{lock.releaseLock();}
 }
-function setupDatabase_(){
+function setupDatabase_(ss){
  const lock=LockService.getScriptLock();
  lock.waitLock(20000);
  try{
-  const ss=SpreadsheetApp.getActiveSpreadsheet(),p=PropertiesService.getScriptProperties(),id=p.getProperty('DB_ID');
-  if(!ss||(id&&id!==ss.getId()))throw Error('Run setup from the configured private spreadsheet.');
+  const p=PropertiesService.getScriptProperties(),id=p.getProperty('DB_ID');
   databaseUpgrade_(ss,{fresh:!id,apply:true});
   p.setProperty('DB_ID',ss.getId());
   if(!rows_('Rubric').length)append_('Rubric',{version:'V1',criteria:JSON.stringify(DEFAULT),createdAt:now_()});
@@ -101,7 +114,12 @@ function setupDatabase_(){
   SpreadsheetApp.flush();
  }finally{lock.releaseLock();}
 }
-function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle('Service Quality | Quality Assurance & Coaching').setFaviconUrl('https://newcityvip.github.io/chat-quality-v1/favicon.svg');}
+function doGet(){
+ return HtmlService.createHtmlOutputFromFile('Index')
+  .setTitle('Service Quality | Quality Assurance & Coaching')
+  .addMetaTag('viewport','width=device-width,initial-scale=1')
+  .setFaviconUrl('https://newcityvip.github.io/chat-quality-v1/favicon.svg');
+}
 function doPost(e) {
  try {return ContentService.createTextOutput(JSON.stringify(rpc(JSON.parse(e.postData.contents)))).setMimeType(ContentService.MimeType.JSON);}
  catch(err){return ContentService.createTextOutput(JSON.stringify({ok:false,error:'Invalid request'})).setMimeType(ContentService.MimeType.JSON);}
@@ -121,7 +139,7 @@ function rpc(req) {
    case 'exportReviews':role_(u,'admin','manager');result=exportReviews_(u,d);break;
    case 'import':role_(u,'admin','manager');result=import_(u,d);break;
    case 'addUser':role_(u,'admin');result=addUser_(u,d,req.username===undefined);break;
-   case 'userAccess':role_(u,'admin');result=userAccess_(u,d);break;
+   case 'userAccess':role_(u,'admin');result=userAccess_(u,d,req.username===undefined);break;
    case 'sample':role_(u,'admin','manager');result=sample_(u,d);break;
    case 'review':role_(u,'admin','manager','reviewer');result=review_(u,d);break;
    case 'approve':role_(u,'admin','manager');result=approve_(u,d);break;
@@ -207,7 +225,7 @@ function addUser_(u,d,legacy=false){
  audit_(u,'USER_CREATED',id,role);
  return {key};
 }
-function userAccess_(u,d){
+function userAccess_(u,d,legacy=false){
  const users=rows_('Users'),target=users.find(account=>account.id===d.id);
  if(!target)throw Error('User record not found');
  if(d.mode==='disable'&&target.role==='admin'&&target.active==='yes'&&!users.some(account=>account.id!==target.id&&account.role==='admin'&&account.active==='yes')){
@@ -221,7 +239,9 @@ function userAccess_(u,d){
  }
  if(d.mode==='rotate'){
   const key=key_();
-  patch_('Users',target.id,{keyHash:hash_(key)});
+  const changes={keyHash:hash_(key)};
+  if(legacy)changes.active='yes'; // Preserve the V1 Rotate / enable operation during the transition.
+  patch_('Users',target.id,changes);
   audit_(u,'USER_KEY_ROTATED',target.id);
   return {key};
  }
