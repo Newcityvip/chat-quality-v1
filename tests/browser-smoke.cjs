@@ -5,6 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const http=require('node:http');
 const {execFileSync}=require('node:child_process');
+const {randomBytes}=require('node:crypto');
 const vm=require('node:vm');
 
 const root=path.resolve(__dirname,'..');
@@ -45,26 +46,38 @@ function fixture(){
  const reviews=queue.slice(0,2).map((q,i)=>({id:'r'+i,queueId:q.id,conversationId:q.conversationId,reviewerId:q.reviewerId,staff:conversations[i].assignee,team:conversations[i].team,sampleType:q.sampleType,score:i?30:94,state:'Approved',critical:i?'yes':'no',criticalEvidence:i?'Verified exception':'',createdAt:now,approvedAt:now,ratings:JSON.stringify(rubric.criteria.map(x=>({...x,value:i?'fail':'pass'}))),rubricVersion:'V1',concern:'Billing',outcome:'Resolved',feedback:'সমস্যা ঠিক হয়েছে · shomossha thik hoyeche'}));
  return {user:admin,users:[admin,reviewer],conversations,queue,reviews,coaching:[],rubric,audit:[]};
 }
-async function setup(t,{legacy=false,u=admin,failure=false,data=fixture()}={}){
- const page=await browser.newPage({viewport:{width:1280,height:850},acceptDownloads:true});
+async function setup(t,{legacy=false,u=admin,failure=false,data=fixture(),context={}}={}){
+ const page=await browser.newPage({viewport:{width:1280,height:850},acceptDownloads:true,...context});
  t.after(()=>page.close());
  page.setDefaultTimeout(8000);
  const errors=[],actions=[],requests=[];
  page.on('pageerror',e=>errors.push(e.message));
  page.on('dialog',d=>d.accept());
  const routeUrl=legacy?'https://script.google.com/macros/s/test/exec':endpoint;
- let failRefresh=false;
+ let failures=0,failAction='',dropAction='',loginUser=u;
+ const sessions=new Map();
+ const scoped=user=>user.role!=='reviewer'?{...data,user}:{...data,user,users:[],reviews:data.reviews.filter(r=>r.reviewerId===user.id),coaching:[],audit:[],queue:data.queue.filter(q=>q.reviewerId===user.id),conversations:data.conversations.filter(c=>data.queue.some(q=>q.reviewerId===user.id&&q.conversationId===c.id))};
  await page.route(routeUrl,async route=>{
   const req=route.request().postDataJSON();
   actions.push(req.action);requests.push(req);
-  if(failRefresh){failRefresh=false;await route.abort();return;}
-  let result={},ok=true,error;
-  if(req.key!==fixtureKey||(!legacy&&req.username!==u.username)){
-   ok=false;error='Invalid username or access key.';
+  if(failures>0&&(!failAction||req.action===failAction)){failures--;await route.abort();return;}
+  let result={},ok=true,error,code;
+  const current=legacy?loginUser:sessions.get(req.sessionToken);
+  if(req.action==='login'||legacy){
+   if(req.key!==fixtureKey||(!legacy&&req.username!==loginUser.username)){ok=false;error='Invalid username or access key.';}
+   else if(legacy)result=scoped(loginUser);
+   else{
+    const token=randomBytes(32).toString('hex');
+    sessions.set(token,loginUser);result={sessionToken:token,workspace:scoped(loginUser)};
+   }
+   if(failure)await new Promise(resolve=>setTimeout(resolve,150));
+  }else if(!current){
+   ok=false;error='Your session expired or is no longer valid. Please sign in again.';code='AUTH_REQUIRED';
   }else switch(req.action){
    case 'load':
     if(failure)await new Promise(resolve=>setTimeout(resolve,150));
-    result=u===admin?data:{...data,user:u,users:[],reviews:data.reviews.filter(r=>r.reviewerId===u.id),coaching:[],audit:[],queue:data.queue.filter(q=>q.reviewerId===u.id),conversations:data.conversations.filter(c=>data.queue.some(q=>q.reviewerId===u.id&&q.conversationId===c.id))};break;
+    result=scoped(current);break;
+   case 'logout':sessions.delete(req.sessionToken);break;
    case 'import':data.conversations.push(...req.data.rows);result={added:req.data.rows.length,skipped:0};break;
    case 'sample':{
     const input=req.data,assigned=new Set(data.queue.map(q=>q.conversationId));
@@ -78,20 +91,21 @@ async function setup(t,{legacy=false,u=admin,failure=false,data=fixture()}={}){
     if(failure)await new Promise(resolve=>setTimeout(resolve,160));
     assert.ok(!req.data.critical||req.data.criticalEvidence.trim());
     const calc=scoring.calculate_(data.rubric.criteria,req.data.ratings),c=data.conversations.find(row=>row.id===q.conversationId);
-    data.reviews.push({id:'submitted',queueId:q.id,staff:c.assignee,team:c.team,conversationId:q.conversationId,reviewerId:u.id,sampleType:q.sampleType,state:'Submitted',critical:req.data.critical?'yes':'no',criticalEvidence:req.data.criticalEvidence,score:calc.score,ratings:JSON.stringify(calc.ratings),concern:req.data.concern,outcome:req.data.outcome,feedback:req.data.feedback,createdAt:now});
+    data.reviews.push({id:'submitted',queueId:q.id,staff:c.assignee,team:c.team,conversationId:q.conversationId,reviewerId:current.id,sampleType:q.sampleType,state:'Submitted',critical:req.data.critical?'yes':'no',criticalEvidence:req.data.criticalEvidence,score:calc.score,ratings:JSON.stringify(calc.ratings),concern:req.data.concern,outcome:req.data.outcome,feedback:req.data.feedback,createdAt:now});
     result={score:calc.score};break;
    }
-   case 'approve':{const r=data.reviews.find(r=>r.id===req.data.id);assert.equal(r.state,'Submitted');r.state=req.data.approve?'Approved':'Returned';r.approvedAt=now;r.approvedBy=u.id;r.approvalNote=req.data.note;break;}
+   case 'approve':{const r=data.reviews.find(r=>r.id===req.data.id);assert.equal(r.state,'Submitted');r.state=req.data.approve?'Approved':'Returned';r.approvedAt=now;r.approvedBy=current.id;r.approvalNote=req.data.note;break;}
    case 'closeCoach':{const c=data.coaching.find(c=>c.id===req.data.id);c.followupReviewId=req.data.followupReviewId;c.result=req.data.result;c.supervisorComments=req.data.supervisorComments;c.state='Closed';break;}
    case 'rubric':data.rubric={version:'V-synthetic',criteria:req.data.criteria};result={version:data.rubric.version};break;
    case 'addUser':assert.equal(req.data.username,'new-reviewer');data.users.push({id:'new-user',name:req.data.name,username:req.data.username,role:req.data.role,active:'yes'});result={key:'b'.repeat(64)};break;
    case 'exportReviews':assert.deepEqual(req.data.ids,['r1']);result={csv:'Staff,Score\r\n"Demo",30'};break;
    default:throw Error(req.action);
   }
-  await route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({ok,result,error})});
+  if(dropAction===req.action){dropAction='';await route.abort();return;}
+  await route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({ok,result,error,code})});
  });
  await page.goto(base+(legacy?'/baseline/':cssUrl));
- return {page,actions,requests,errors,breakNext:()=>{failRefresh=true;}};
+ return {page,actions,requests,errors,breakNext:(count=1,action='')=>{failures=count;failAction=action;},loseResponse:action=>{dropAction=action;},invalidate:()=>sessions.clear(),useAccount:user=>{loginUser=user;}};
 }
 async function signIn(page,username='admin',legacy=false){
  if(legacy)await page.locator('#endpoint').fill('https://script.google.com/macros/s/test/exec');
@@ -108,7 +122,7 @@ async function topAligned(page){
  const controls=await page.evaluate(()=>({heading:document.querySelector('main h1').getBoundingClientRect().top,header:document.querySelector('header').getBoundingClientRect().bottom}));
  assert.ok(controls.heading-controls.header>=0&&controls.heading-controls.header<=38,JSON.stringify(controls));
 }
-test('login uses memory, displays errors and loading, and resolves favicon at Pages subpath',async t=>{
+test('login keeps the key in memory and checks loading, transient refresh and the favicon',async t=>{
  const {page,actions,breakNext,errors}=await setup(t,{failure:true});
  await shot(page,'after-login-desktop');
  const favicon=await page.locator('link[rel="icon"]').getAttribute('href');
@@ -128,12 +142,13 @@ test('login uses memory, displays errors and loading, and resolves favicon at Pa
  await topAligned(page);
  breakNext();
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
- await page.getByText(/Could not connect/).waitFor();
+ await page.getByText('Workspace updated.',{exact:true}).waitFor();
  assert.equal(await page.getByRole('heading',{name:'Overview'}).count(),1);
  await page.getByRole('button',{name:'Sign out'}).click();
+ await page.getByRole('heading',{name:'Sign in',exact:true}).waitFor();
  assert.equal(await page.locator('#key').inputValue(),'');
  assert.deepEqual(await page.evaluate(()=>[localStorage.length,sessionStorage.length]),[0,0]);
- assert.deepEqual(actions,['load','load','load']);assert.deepEqual(errors,[]);
+ assert.deepEqual(actions,['login','login','load','load','logout']);assert.deepEqual(errors,[]);
 });
 test('desktop, tablet and phone layouts keep content near the header and display Bangla',async t=>{
  const {page,errors}=await setup(t);
@@ -255,14 +270,18 @@ test('Apps Script-hosted frontend can use the native RPC bridge',async t=>{
  await page.addInitScript(({data,username,key})=>{
   window.google={script:{run:{
    withSuccessHandler(success){return {withFailureHandler(failure){return {rpc(req){
-    if(req.username!==username||req.key!==key||req.action!=='load'){failure('Unexpected RPC request');return;}
-    success({ok:true,result:data});
+    const token='b'.repeat(64);
+    if(req.action==='login'&&req.username===username&&req.key===key){success({ok:true,result:{sessionToken:token,workspace:data}});return;}
+    if(req.action==='load'&&req.sessionToken===token){success({ok:true,result:data});return;}
+    failure('Unexpected RPC request');
    }};}};}
   }}};
  },{data:fixture(),username:admin.username,key:fixtureKey});
  await page.route(endpoint,route=>route.abort());
  await page.goto(base+cssUrl);
  await signIn(page);
+ await page.getByText('Approved random QA').waitFor();
+ await page.reload();
  await page.getByText('Approved random QA').waitFor();
 });
 test('capture V1 comparison images', {skip:!capture||!process.env.QA_BASELINE_REF},async t=>{
@@ -328,7 +347,9 @@ test('evaluation matches backend scoring, preserves evidence, and submits once w
  assert.equal(review.data.critical,true);
  assert.match(review.data.criticalEvidence,/SOP/);
  assert.equal(displayed,scoring.calculate_(data.rubric.criteria,review.data.ratings).score.toFixed(1)+'%');
- assert.deepEqual(await page.evaluate(()=>[localStorage.length,sessionStorage.length]),[0,0]);
+ const stored=await page.evaluate(()=>JSON.stringify(Object.entries(sessionStorage)));
+ assert.doesNotMatch(stored,RegExp(fixtureKey+'|draft:'));
+ assert.equal(await page.evaluate(()=>localStorage.length),0);
  assert.deepEqual(errors,[]);
  await navigate(page,'QA reports');
  await page.locator('tr').filter({hasText:'PENDING'}).getByRole('button',{name:'View review'}).click();
@@ -351,8 +372,10 @@ test('all N/A cannot submit and refresh and sign-out protect an unfinished evalu
  page.removeAllListeners('dialog');
  const prompts=[];
  page.on('dialog',async d=>{prompts.push(d.message());await d.dismiss();});
- for(const name of ['Refresh','Sign out'])await page.getByRole('button',{name,exact:true}).click();
- assert.deepEqual(prompts,['Discard this unfinished review?','Discard this unfinished review?']);
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ await page.getByText('Workspace updated.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Sign out',exact:true}).click();
+ assert.deepEqual(prompts,['Discard this unfinished review?']);
  assert.equal(await page.locator('#e0').inputValue(),'Not applicable to this conversation.');
 });
 test('dashboard links preserve cohorts and queue filters track active criteria',async t=>{
@@ -523,4 +546,211 @@ test('capture all V1.2 screens in synthetic desktop and mobile sessions',{skip:!
   await navigate(blank.page,'Assign reviews');await captureFull(blank.page,device+'-18-empty-assignment');
   assert.deepEqual([...errors,...qa.errors,...blank.errors],[]);
  }
+});
+
+const sessionStorageKey='service-quality:1.2.1:session';
+const draftCount=page=>page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.includes(':draft:')).length);
+async function hardReload(page){
+ const cdp=await page.context().newCDPSession(page);
+ try{await cdp.send('Page.reload',{ignoreCache:true});}
+ finally{await cdp.detach();}
+}
+async function waitForValue(page,selector,value){
+ await page.waitForFunction(({selector,value})=>document.querySelector(selector)?.value===value,{selector,value});
+}
+test('administrator hard reload restores sidebar, report filters, open report, and settings section without a sign-in flash',async t=>{
+ const {page,requests,errors}=await setup(t,{failure:true});
+ await page.addInitScript(()=>{
+  window.signInWasShown=false;
+  new MutationObserver(()=>{if(document.querySelector('#login'))window.signInWasShown=true;}).observe(document,{childList:true,subtree:true});
+ });
+ await signIn(page);
+ await page.getByRole('button',{name:'Toggle navigation'}).click();
+ await navigate(page,'QA reports');
+ await page.getByLabel('Session ID, staff or reviewer').fill('TARGET');
+ await page.getByLabel('Status',{exact:true}).selectOption('Approved');
+ await page.getByText('Advanced filters',{exact:true}).click();
+ await page.getByLabel('Sample type',{exact:true}).selectOption('Targeted');
+ await page.getByRole('button',{name:'View review',exact:true}).click();
+ await page.getByRole('dialog').getByText('Criterion breakdown').waitFor();
+ const loaded=page.waitForEvent('domcontentloaded');
+ await hardReload(page);await loaded;
+ await page.getByRole('dialog').getByText('Criterion breakdown').waitFor();
+ assert.equal(await page.evaluate(()=>window.signInWasShown),false);
+ assert.equal(await page.locator('.shell.compact').count(),1);
+ assert.equal(await page.getByLabel('Session ID, staff or reviewer').inputValue(),'TARGET');
+ assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'Approved');
+ assert.equal(await page.getByLabel('Sample type',{exact:true}).inputValue(),'Targeted');
+ await page.getByRole('button',{name:'Close',exact:true}).click();
+ await navigate(page,'Settings');
+ await page.getByRole('button',{name:'Audit activity',exact:true}).click();
+ await page.reload();
+ await page.getByText('Times are shown in Asia/Colombo (UTC+05:30).').waitFor();
+ const snapshot=await page.evaluate(()=>JSON.stringify(Object.entries(sessionStorage)));
+ assert.doesNotMatch(snapshot,RegExp(fixtureKey));assert.equal(await page.evaluate(()=>localStorage.length),0);
+ assert.equal(requests.filter(r=>r.action==='login').length,1);
+ assert.ok(requests.slice(1).every(r=>r.sessionToken&&!Object.hasOwn(r,'key')));
+ assert.deepEqual(errors,[]);
+});
+test('mobile reviewer restores a redacted evaluation across refresh and hard refresh',async t=>{
+ const data=fixture();data.rubric=workspaceRubric;
+ const {page,requests,errors}=await setup(t,{u:reviewer,data,context:{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2}});
+ await signIn(page,'reviewer');
+ await startReview(page,'OTHER');
+ await page.locator('#draftConsent').check();
+ await setRating(page,0,'pass');
+ await page.locator('[data-evidence="0"]').click();
+ await page.locator('#e0').fill('Timestamp 09:12 · Professional greeting.');
+ await setRating(page,1,'partial');await page.locator('#e1').fill('09:13 · Clarification delayed.');
+ await setRating(page,2,'fail');await page.locator('#e2').fill('09:15 · Incorrect policy guidance.');
+ await setRating(page,3,'na');await page.locator('#e3').fill('Resolution was outside the assigned workflow.');
+ await enterOutcome(page);
+ await page.locator('#positive').fill('Clear tone.');
+ await page.locator('#improvement').fill('Check the policy first.');
+ await page.locator('#critical').check();await page.locator('#criticalEvidence').fill('09:16 · Confirm the policy exception.');
+ await page.getByText('Draft saved in this tab.',{exact:true}).waitFor();
+ const score=await page.locator('#score').innerText(),progress=await page.locator('#progress').innerText();
+ await page.evaluate(()=>window.scrollTo(0,1100));
+ await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('service-quality:1.2.1:workspace')).scroll>=1000);
+ await page.reload();
+ await page.getByText('Draft restored.',{exact:true}).waitFor();
+ await page.waitForFunction(()=>window.scrollY>=1000);
+ const loaded=page.waitForEvent('domcontentloaded');
+ await hardReload(page);await loaded;
+ await page.getByText('Draft restored.',{exact:true}).waitFor();
+ assert.equal(await page.locator('#score').innerText(),score);
+ assert.equal(await page.locator('#progress').innerText(),progress);
+ assert.equal(await page.locator('#e0').inputValue(),'Timestamp 09:12 · Professional greeting.');
+ assert.equal(await page.locator('#e1').inputValue(),'09:13 · Clarification delayed.');
+ assert.equal(await page.locator('#e2').inputValue(),'09:15 · Incorrect policy guidance.');
+ assert.equal(await page.locator('#e3').inputValue(),'Resolution was outside the assigned workflow.');
+ assert.equal(await page.locator('#concern').inputValue(),'Billing support');
+ assert.equal(await page.locator('#outcome').inputValue(),'Resolved');
+ assert.equal(await page.locator('#feedback').inputValue(),'Confirm the next step with the customer.');
+ assert.equal(await page.locator('#positive').inputValue(),'Clear tone.');
+ assert.equal(await page.locator('#improvement').inputValue(),'Check the policy first.');
+ assert.equal(await page.locator('#critical').isChecked(),true);
+ assert.equal(await page.locator('#criticalEvidence').inputValue(),'09:16 · Confirm the policy exception.');
+ assert.equal(await page.locator('[name="r3"][value="na"]').isChecked(),true);
+ assert.equal(requests.filter(r=>r.action==='review').length,0);
+ assert.equal(await page.getByRole('button',{name:'Settings',exact:true}).count(),0);
+ if(capture)await page.locator('.reviewSummary').screenshot({path:path.join(capture,'mobile-restored-draft.png')});
+ await fits(page);
+ assert.deepEqual(errors,[]);
+});
+test('draft storage omits unconfirmed text, apparent contact details, transcript lines and access keys',async t=>{
+ const {page}=await setup(t);
+ await signIn(page);await startReview(page,'PENDING');
+ await setRating(page,0,'partial');await page.locator('#e0').fill('Redacted observation without confirmation.');
+ let draft=await page.evaluate(()=>Object.entries(sessionStorage).find(([key])=>key.includes(':draft:'))[1]);
+ assert.doesNotMatch(draft,/without confirmation/);
+ await page.getByText(/Recovery unavailable for unconfirmed/).waitFor();
+ await page.locator('#draftConsent').check();
+ await page.locator('#e0').fill('09:15 · Confirmed workflow evidence.');
+ await page.locator('#concern').fill('Contact details');
+ await page.locator('#feedback').fill('Please contact customer-fixture@example.test or +94 77 123 4567.');
+ await page.locator('#positive').fill('Customer: synthetic transcript line');
+ await page.locator('#improvement').fill('Key '+fixtureKey);
+ draft=await page.evaluate(()=>Object.entries(sessionStorage).find(([key])=>key.includes(':draft:'))[1]);
+ assert.match(draft,/Confirmed workflow evidence/);
+ assert.doesNotMatch(draft,RegExp('customer-fixture|123 4567|transcript line|'+fixtureKey));
+ await page.getByRole('button',{name:/Back to queue/}).click();
+ assert.equal(await draftCount(page),0);
+});
+test('temporary startup outage keeps the session and draft behind a retry screen',async t=>{
+ const {page,requests,breakNext}=await setup(t);
+ await signIn(page);await startReview(page,'PENDING');
+ await page.locator('#draftConsent').check();await setRating(page,0,'partial');await page.locator('#e0').fill('Redacted evidence.');
+ breakNext(3,'load');
+ await page.reload();
+ await page.getByRole('button',{name:'Retry connection'}).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'Sign in',exact:true}).count(),0);
+ assert.ok(await page.evaluate(key=>sessionStorage.getItem(key),sessionStorageKey));
+ assert.equal(await draftCount(page),1);
+ assert.equal(requests.filter(r=>r.action==='load').length,3);
+ await page.getByRole('button',{name:'Retry connection'}).click();
+ await page.getByText('Draft restored.',{exact:true}).waitFor();
+ assert.equal(await page.locator('#e0').inputValue(),'Redacted evidence.');
+});
+test('an ambiguous submit is not replayed and an already submitted draft is not restored',async t=>{
+ const {page,requests,loseResponse}=await setup(t);
+ await signIn(page);await startReview(page,'PENDING');
+ await page.locator('#draftConsent').check();
+ for(let i=0;i<2;i++)await setRating(page,i,'pass');
+ await enterOutcome(page);loseResponse('review');
+ await page.getByRole('button',{name:'Submit for approval',exact:true}).click();
+ await page.getByText(/Could not connect/).waitFor();
+ assert.equal(await draftCount(page),1);
+ assert.equal(requests.filter(r=>r.action==='review').length,1);
+ await page.reload();
+ await page.getByText('That evaluation is no longer available for editing.').waitFor();
+ assert.equal(await page.locator('#scoreform').count(),0);
+ assert.equal(requests.filter(r=>r.action==='review').length,1);
+ assert.equal(await draftCount(page),0);
+});
+test('reassignment and a new rubric version both prevent stale recovery',async t=>{
+ const data=fixture();
+ const {page}=await setup(t,{data});
+ await signIn(page);await startReview(page,'PENDING');
+ await page.locator('#draftConsent').check();await setRating(page,0,'partial');await page.locator('#e0').fill('Redacted stale evidence.');
+ data.rubric={...rubric,version:'V-next'};
+ await page.reload();await page.locator('#scoreform').waitFor();
+ assert.equal(await page.getByText('Draft restored.',{exact:true}).count(),0);
+ assert.equal(await page.locator('[name=r0]:checked').count(),0);
+ assert.equal(await draftCount(page),0);
+ await setRating(page,0,'pass');
+ data.queue.find(q=>q.id==='q2').reviewerId=reviewer.id;
+ await page.reload();
+ await page.getByText('That evaluation is no longer available for editing.').waitFor();
+ assert.equal(await page.locator('#scoreform').count(),0);
+ assert.equal(await draftCount(page),0);
+});
+test('revoked tokens require sign-in and another account cannot recover the previous draft',async t=>{
+ const {page,invalidate,useAccount}=await setup(t);
+ await signIn(page);await startReview(page,'PENDING');
+ await page.locator('#draftConsent').check();await setRating(page,0,'partial');await page.locator('#e0').fill('Admin-only redacted note.');
+ invalidate();
+ await page.reload();
+ await page.getByText(/Your session expired or is no longer valid/).waitFor();
+ assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),sessionStorageKey),null);
+ useAccount(reviewer);
+ await signIn(page,'reviewer');
+ assert.equal(await draftCount(page),0);
+ await startReview(page,'OTHER');
+ assert.equal(await page.locator('[name=r0]:checked').count(),0);
+ assert.equal(await page.getByText(/Admin-only redacted note/).count(),0);
+});
+test('confirmed manual sign-out clears token, workspace and draft, and does not retry logout offline',async t=>{
+ const {page,requests,breakNext}=await setup(t);
+ await signIn(page);await startReview(page,'PENDING');
+ await page.locator('#draftConsent').check();await setRating(page,0,'pass');
+ breakNext(1,'logout');
+ await page.getByRole('button',{name:'Sign out',exact:true}).click();
+ await page.getByText('Sign-out could not be confirmed. Try again when connected.').waitFor();
+ assert.equal(requests.filter(r=>r.action==='logout').length,1);
+ assert.equal(await draftCount(page),1);
+ await page.getByRole('button',{name:'Sign out',exact:true}).click();
+ await page.getByRole('heading',{name:'Sign in',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('service-quality:')).length),0);
+ await page.reload();
+ await page.getByRole('heading',{name:'Sign in',exact:true}).waitFor();
+ assert.equal(requests.filter(r=>r.action==='logout').length,2);
+});
+
+test('blocked browser storage leaves sign-in and evaluation usable and reports recovery unavailable',async t=>{
+ const {page}=await setup(t);
+ await page.addInitScript(()=>{
+  const write=Storage.prototype.setItem;
+  Storage.prototype.setItem=function(name,value){
+   if(name.startsWith('service-quality:'))throw new DOMException('Storage blocked','SecurityError');
+   return write.call(this,name,value);
+  };
+ });
+ await page.reload();await signIn(page);
+ await page.getByText('Browser storage is unavailable. Refreshing this tab will require sign-in.').waitFor();
+ await startReview(page,'PENDING');
+ await setRating(page,0,'pass');
+ await page.getByText('Draft recovery unavailable in this tab.',{exact:true}).waitFor();
+ assert.equal(await page.locator('#score').innerText(),'100.0%');
+ assert.equal(await draftCount(page),0);
 });

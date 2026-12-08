@@ -1,13 +1,13 @@
 const fs=require('node:fs'),vm=require('node:vm'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{test}=require('node:test');
 function app(){
  const log=[];
- const store=new Map(),props=new Map();let initialKey,activeSheet;let clock=Date.parse('2026-12-07T09:00:00Z');class TestDate extends Date{constructor(...args){super(...(args.length?args:[clock+=100]));}}
+ const store=new Map(),props=new Map();let initialKey,activeSheet;let clock=Date.parse('2026-12-07T09:00:00Z');class TestDate extends Date{constructor(...args){super(...(args.length?args:[clock+=100]));}static now(){return clock;}}
  function sheet(){const cells=[];return {cells,getLastColumn:()=>Math.max(0,...cells.map(r=>r.length)),getMaxColumns:()=>26,getLastRow:()=>cells.length,getMaxRows:()=>1000,insertRowsAfter(){},setFrozenRows(){},getRange(row,col,count,width){return {setNumberFormat(){return this},getValues(){return Array.from({length:count},(_,i)=>Array.from({length:width},(_,j)=>cells[row-1+i]?.[col-1+j]??''))},setValues(v){v.forEach((r,i)=>{cells[row-1+i]??=[];r.forEach((x,j)=>cells[row-1+i][col-1+j]=x);});}}},getDataRange(){return {getValues:()=>cells.length?cells.map(r=>r.slice()):[['']]}}};}
  const ss={getId:()=> 'test',getSheetByName:n=>store.get(n),insertSheet:n=>{const s=sheet();store.set(n,s);return s;}};
  activeSheet=ss;
  const htmlCalls=[];
  const htmlOutput={setTitle(...args){htmlCalls.push(['title',...args]);return this;},addMetaTag(...args){htmlCalls.push(['meta',...args]);return this;}};
- const ctx=vm.createContext({Date:TestDate,SpreadsheetApp:{getActiveSpreadsheet:()=>activeSheet,openById:()=>ss,flush(){},getUi:()=>({showModalDialog(html){initialKey=html.match(/value="([a-f0-9]{64})"/)[1];}})},HtmlService:{createHtmlOutput:s=>s,createHtmlOutputFromFile(name){htmlCalls.push(['file',name]);return htmlOutput;}},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},Utilities:{getUuid:()=>crypto.randomUUID(),computeDigest:(a,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}},LockService:{getScriptLock:()=>({waitLock(){},hasLock:()=>true,releaseLock(){}})},console:{log:s=>log.push(s)}});
+ const ctx=vm.createContext({Date:TestDate,SpreadsheetApp:{getActiveSpreadsheet:()=>activeSheet,openById:()=>ss,flush(){},getUi:()=>({showModalDialog(html){initialKey=html.match(/value="([a-f0-9]{64})"/)[1];}})},HtmlService:{createHtmlOutput:s=>s,createHtmlOutputFromFile(name){htmlCalls.push(['file',name]);return htmlOutput;}},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)??null,setProperty:(k,v)=>props.set(k,v),getProperties:()=>Object.fromEntries(props),deleteProperty:k=>props.delete(k)})},Utilities:{getUuid:()=>crypto.randomUUID(),computeDigest:(a,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}},LockService:{getScriptLock:()=>({waitLock(){},hasLock:()=>true,releaseLock(){}})},console:{log:s=>log.push(s)}});
  vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);ctx.setupDatabase();const admin=initialKey, names=new Map([[admin,'admin']]);
  function invoke(request){return JSON.parse(JSON.stringify(ctx.rpc(request)));}
  function call(key,action,data){return invoke({key,username:names.get(key)||'invalid',action,data});}
@@ -254,4 +254,88 @@ test('temporary key-only compatibility preserves the V1 Rotate / enable action',
  props.delete('V11_LEGACY_KEY_ONLY');
  assert.equal(invoke({key:rotated,action:'load'}).ok,false);
  assert.equal(invoke({username:'legacy-reviewer',key:rotated,action:'load'}).result.user.id,id);
+});
+
+test('sessions use opaque tokens, retain no raw key, and enforce exact idle and absolute expiry',()=>{
+ const {admin,props,invoke,advance,log,store}=app();
+ const begin=()=>invoke({username:'admin',key:admin,action:'login'});
+ const load=sessionToken=>invoke({sessionToken,action:'load'});
+ const init=begin();
+ assert.equal(init.ok,true);assert.equal(init.result.workspace.user.role,'admin');
+ const token=init.result.sessionToken,entries=()=>[...props.entries()].filter(([key])=>key.startsWith('SQ_SESSION_'));
+ assert.match(token,/^[a-f0-9]{64}$/);assert.notEqual(token,admin);
+ assert.equal(entries().length,1);
+ const stored=JSON.stringify(entries());
+ assert.ok(!stored.includes(token)&&!stored.includes(admin));
+ assert.ok(!stored.includes(store.get('Users').cells[1][3]));
+ const hour=60*60*1000;
+ advance(8*hour-1);assert.equal(load(token).ok,true);
+ advance(8*hour);assert.equal(load(token).code,'AUTH_REQUIRED');
+ const absolute=begin().result.sessionToken;
+ for(let i=0;i<3;i++){advance(7*hour);assert.equal(load(absolute).ok,true);}
+ advance(3*hour);assert.equal(load(absolute).code,'AUTH_REQUIRED');
+ assert.equal(log.length,0);
+});
+test('session authorization is account-bound and responds to changes in roles and assignments',()=>{
+ const {admin,ok,invoke,store}=app();
+ const k1=ok(admin,'addUser',{name:'Reviewer One',role:'reviewer'}).key;
+ const k2=ok(admin,'addUser',{name:'Reviewer Two',role:'reviewer'}).key;
+ const one=invoke({key:k1,username:'REVIEWER-ONE',action:'login'}).result;
+ const two=invoke({key:k2,username:'reviewer-two',action:'login'}).result;
+ ok(admin,'import',{rows:[chat('only-one')]});
+ ok(admin,'sample',{reviewerId:one.workspace.user.id,type:'Targeted',ids:['only-one'],count:1});
+ assert.equal(invoke({sessionToken:one.sessionToken,action:'load'}).result.queue.length,1);
+ const scoped=invoke({sessionToken:two.sessionToken,username:'admin',role:'admin',action:'load'}).result;
+ assert.equal(scoped.user.role,'reviewer');assert.equal(scoped.queue.length,0);
+ assert.equal(invoke({sessionToken:two.sessionToken,key:admin,action:'approve'}).error,'Permission denied');
+ assert.equal(invoke({sessionToken:'invalid',username:'admin',key:admin,action:'load'}).code,'AUTH_REQUIRED');
+ const u1=store.get('Users').cells.find(row=>row[0]===one.workspace.user.id);
+ u1[2]='manager';
+ assert.equal(invoke({sessionToken:one.sessionToken,action:'load'}).result.user.role,'manager');
+ u1[2]='invalid';
+ assert.equal(invoke({sessionToken:one.sessionToken,action:'load'}).code,'AUTH_REQUIRED');
+});
+test('logout revokes one session, while rotation or deactivation revokes all sessions for an account',()=>{
+ const {admin,ok,invoke,props}=app();
+ const reviewer=ok(admin,'addUser',{name:'QA Reviewer',role:'reviewer'}).key;
+ const begin=(username,key)=>invoke({key,username,action:'login'}).result;
+ const owner=begin('admin',admin).sessionToken;
+ const r1=begin('qa-reviewer',reviewer),r2=begin('qa-reviewer',reviewer);
+ const target=r1.workspace.user.id;
+ const load=sessionToken=>invoke({sessionToken,action:'load'});
+ assert.equal(invoke({sessionToken:r1.sessionToken,action:'logout'}).ok,true);
+ assert.equal(load(r1.sessionToken).code,'AUTH_REQUIRED');
+ assert.equal(load(r2.sessionToken).ok,true);
+ const rotated=invoke({sessionToken:owner,action:'userAccess',data:{id:target,mode:'rotate'}}).result.key;
+ assert.equal(load(r2.sessionToken).code,'AUTH_REQUIRED');
+ assert.equal(invoke({key:reviewer,username:'qa-reviewer',action:'login'}).ok,false);
+ const newSession=begin('qa-reviewer',rotated).sessionToken;
+ const newSecondSession=begin('qa-reviewer',rotated).sessionToken;
+ assert.equal(invoke({sessionToken:owner,action:'userAccess',data:{id:target,mode:'disable'}}).ok,true);
+ assert.equal(load(newSession).code,'AUTH_REQUIRED');
+ assert.equal(invoke({sessionToken:owner,action:'userAccess',data:{id:target,mode:'enable'}}).ok,true);
+ assert.equal(load(newSecondSession).code,'AUTH_REQUIRED');
+ assert.equal(load(owner).ok,true);
+ assert.equal([...props.keys()].filter(key=>key.startsWith('SQ_SESSION_')).length,1);
+});
+test('backend-first rollout preserves old load requests and key-only callers cannot issue sessions',()=>{
+ const {admin,invoke,props}=app();
+ const keyOnly={key:admin};
+ props.set('V11_LEGACY_KEY_ONLY','true');
+ assert.equal(invoke({...keyOnly,action:'load'}).ok,true);
+ assert.equal(invoke({...keyOnly,action:'login'}).ok,false);
+ props.delete('V11_LEGACY_KEY_ONLY');
+ assert.equal(invoke({...keyOnly,action:'load'}).ok,false);
+ assert.equal(invoke({...keyOnly,username:'admin',action:'load'}).ok,true);
+});
+test('persisted session validation rejects direct access-key changes and prunes abandoned expired sessions',()=>{
+ const {admin,invoke,advance,props,store,ctx}=app();
+ const issue=()=>invoke({username:'admin',key:admin,action:'login'});
+ const first=issue().result.sessionToken;
+ advance(8*60*60*1000);
+ const second=issue().result.sessionToken;
+ assert.equal([...props.keys()].filter(name=>name.startsWith('SQ_SESSION_')).length,1);
+ assert.equal(invoke({sessionToken:first,action:'load'}).code,'AUTH_REQUIRED');
+ store.get('Users').cells[1][3]=ctx.hash_('different access key');
+ assert.equal(invoke({sessionToken:second,action:'load'}).code,'AUTH_REQUIRED');
 });

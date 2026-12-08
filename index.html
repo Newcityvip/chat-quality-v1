@@ -144,7 +144,7 @@ td .actions a{font-size:.8rem;padding:4px 6px;min-height:30px;margin:0}
 .scoreReadout small{display:block}
 .summaryCounts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0}
 .summaryCounts span{padding:4px 6px;background:#f3f6fa;border-radius:6px;font-size:.79rem}
-.summaryStatus{font-size:.82rem;margin:9px 0}.summaryStatus.ready{color:#09664e;font-weight:730}
+.summaryStatus{font-size:.82rem;margin:9px 0}.summaryStatus.ready{color:#09664e;font-weight:730}.draftConsent{font-size:.82rem;margin:8px 0 2px}.draftConsent input{vertical-align:middle;margin:0 4px 0 0}#draftStatus:empty{display:none}
 .summaryLinks{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0 10px}
 .summaryLinks button{padding:3px 7px;min-height:29px}
 .reviewSummary button[type=submit]{width:100%}
@@ -244,15 +244,15 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--danger)}
 const $=s=>document.querySelector(s), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const native=typeof google!=='undefined'&&google.script&&google.script.run;
 const ENDPOINT='https://script.google.com/macros/s/AKfycbwacxXI4iqZUqMteY2beRrttJX0drBewlAgxbS-ajUME76LVdEvobFl8mfI6AYh44TUYg/exec';
-const INVALID_CREDENTIALS='Invalid username or access key.';
-let key='',username='',db=null,view='Overview',message='',locked=false,reviewId='',dirty=false,compact=false,mobileOpen=false;
+let sessionToken='',db=null,view='Overview',message='',locked=false,reviewId='',openedReportId='',dirty=false,compact=false,mobileOpen=false;
+let readCurrentDraft=null,draftInMemory=null,draftFullySaved=false,restoring=false;
 let filters={};
 const names={Overview:'Overview',Queue:'Review queue',Import:'Import chats',Sampling:'Assign reviews',Reviews:'QA reports',Coaching:'Coaching',Settings:'Settings'};
 const descriptions={Overview:'Review coverage and service quality at a glance.',Queue:'Find assignments and continue evaluations.',Reviews:'Review scores, evidence and approval decisions.',Import:'Add closed conversations from an ICX export.',Sampling:'Create random or targeted review assignments.',Coaching:'Track actions and verify follow-up evidence.',Settings:'Manage access and the active scoring rubric.'};
 const icons={Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',Queue:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',Reviews:'M5 3h14v18H5z M8 8h8M8 12h8M8 16h5',Import:'M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5',Sampling:'M3 5h4l10 14h4m-4-4 4 4-4 3M3 19h4l4-5m3-4 3-5h4',Coaching:'M3 5h18v13H9l-6 3z M7 11h2m2 0h2m2 0h2',Settings:'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4',check:'m5 12 4 4L19 6',warning:'M12 3 2 20h20z M12 9v4m0 3v1',cross:'m6 6 12 12M18 6 6 18',minus:'M5 12h14',external:'M13 4h7v7m0-7-9 9m7 0v7H4V6h7',arrow:'M5 12h14m-6-6 6 6-6 6',menu:'M4 6h16M4 12h16M4 18h16'};
 const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
 const brand='<div class="brand">'+"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\" aria-hidden=\"true\"><rect width=\"48\" height=\"48\" rx=\"11\" fill=\"#11444d\"/><path d=\"M11 14a4 4 0 0 1 4-4h18a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H22l-8 6v-6a4 4 0 0 1-3-4z\" fill=\"none\" stroke=\"#94f1dc\" stroke-width=\"2.6\" stroke-linejoin=\"round\"/><path d=\"m18 21 4 4 8-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"+'<div class="brandText"><strong>Service Quality</strong><small>Quality Assurance &amp; Coaching</small></div></div>';
-const footer='<footer>Service Quality V1.2 | Developed by Robi</footer>';
+const footer='<footer>Service Quality V1.2.1 | Developed by Robi</footer>';
 const manager=()=>['admin','manager'].includes(db.user.role);
 const admin=()=>db.user.role==='admin';
 function notice(t,bad=false){
@@ -260,53 +260,119 @@ function notice(t,bad=false){
  const active=$('#dialog').open?$('#modalNotice'):$('#notice');
  if(active){active.className='notice'+(bad?' bad':'');active.textContent=t;active.hidden=!t;}
 }
-async function raw(action,data={}){
- const req={username,key,action,data};
+const STORAGE_PREFIX='service-quality:1.2.1:';
+const SESSION_KEY=STORAGE_PREFIX+'session';
+const WORKSPACE_KEY=STORAGE_PREFIX+'workspace';
+const DRAFT_PREFIX=STORAGE_PREFIX+'draft:';
+const connectionMessage='Could not connect to Service Quality. Check your connection and try again.';
+function storageRead(name){
+ try{return JSON.parse(sessionStorage.getItem(name));}catch{return null;}
+}
+function storageWrite(name,value){
+ try{sessionStorage.setItem(name,JSON.stringify(value));return true;}catch{return false;}
+}
+function storageRemove(name){
+ try{sessionStorage.removeItem(name);}catch{/* Storage can be blocked by browser settings. */}
+}
+function draftKeys(){
+ try{return Object.keys(sessionStorage).filter(name=>name.startsWith(DRAFT_PREFIX));}catch{return [];}
+}
+function setSession(token){
+ sessionToken=token;
+ if(token)return storageWrite(SESSION_KEY,token);
+ storageRemove(SESSION_KEY);
+ return true;
+}
+function requestError(message,code){
+ return Object.assign(Error(message),{code});
+}
+async function request(req){
  let result;
  try{
   if(native){
-   result=await new Promise((resolve,reject)=>google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).rpc(req));
+   result=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('Timed out')),30000);
+    google.script.run.withSuccessHandler(value=>{clearTimeout(timer);resolve(value);})
+     .withFailureHandler(error=>{clearTimeout(timer);reject(error);}).rpc(req);
+   });
   }else{
    const response=await fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(req),credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(30000)});
-   if(!response.ok)throw Error('Request failed');
+   if(!response.ok)throw requestError(connectionMessage,[408,429].includes(response.status)||response.status>=500?'NETWORK':'REQUEST_FAILED');
    result=await response.json();
   }
- }catch{throw Error('Could not connect to Service Quality. Check your connection and try again.');}
- if(!result?.ok)throw Error(result?.error||'Request failed');
+ }catch(error){
+  if(error.code==='REQUEST_FAILED')throw error;
+  throw requestError(connectionMessage,'NETWORK');
+ }
+ if(!result||typeof result.ok!=='boolean')throw requestError(connectionMessage,'NETWORK');
+ if(!result.ok)throw requestError(result.error||'Request failed',result.code);
  return result.result;
+}
+async function raw(action,data={},credentials){
+ const req=credentials?{...credentials,action,data}:{sessionToken,action,data};
+ const backoff=action==='load'?[300,900]:[];
+ for(let attempt=0;;attempt++){
+  try{return await request(req);}
+  catch(error){
+   if(error.code!=='NETWORK'||attempt>=backoff.length)throw error;
+   await new Promise(resolve=>setTimeout(resolve,backoff[attempt]));
+  }
+ }
+}
+function authenticationRequired(error){
+ if(error.code!=='AUTH_REQUIRED'||!sessionToken)return false;
+ saveWorkspace();
+ setSession('');
+ login();
+ return true;
 }
 async function run(work){
  if(locked)return;
  locked=true;
  $('#busy').hidden=false;
  document.querySelectorAll('button:not(:disabled)').forEach(b=>{b.disabled=true;b.dataset.busy='yes';});
- try{await work();}catch(e){notice(e.message||'Request failed',true);}
- finally{
+ try{await work();}catch(error){
+  authenticationRequired(error);
+  notice(error.message||'Request failed',true);
+ }finally{
   locked=false;$('#busy').hidden=true;
   document.querySelectorAll('[data-busy]').forEach(b=>{b.disabled=false;delete b.dataset.busy;});
  }
 }
 let conversationIndex=new Map(),userIndex=new Map(),reviewIndex=new Map(),queueReviews=new Map();
-async function refresh(){
- db=await raw('load');
+function setWorkspace(data){
+ db=data;
  conversationIndex=new Map(db.conversations.map(c=>[String(c.id),c]));
  userIndex=new Map(db.users.map(u=>[u.id,u]));
  reviewIndex=new Map(db.reviews.map(r=>[r.id,r]));
  queueReviews=new Map(db.reviews.map(r=>[r.queueId,r]));
 }
+async function refresh(){setWorkspace(await raw('load'));}
 async function updateAfterWrite(success){
  message=success;
- try{await refresh();}catch{message+=' · Refresh to load the latest data.';}
- render();
+ try{await refresh();}catch(error){
+  if(error.code==='AUTH_REQUIRED')throw error;
+  message+=' · Refresh to load the latest data.';
+ }
+ render();saveWorkspace();
  if(message!==success)notice(message,true);
 }
 function leaveReview(){
  if(dirty&&!confirm('Discard this unfinished review?'))return false;
- dirty=false;reviewId='';return true;
+ if(reviewId)clearDraft(reviewId);
+ resetEvaluation();
+ return true;
 }
-window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
+function resetEvaluation(){
+ dirty=false;draftFullySaved=false;readCurrentDraft=null;draftInMemory=null;reviewId='';
+}
+window.addEventListener('beforeunload',event=>{
+ if(dirty&&!draftFullySaved){event.preventDefault();event.returnValue='';}
+});
 function login(){
- db=null;key='';username='';filters={};compact=false;mobileOpen=false;
+ db=null;sessionToken='';view='Overview';filters={};compact=false;mobileOpen=false;openedReportId='';resetEvaluation();
+ if($('#dialog').open)$('#dialog').close();
+ $('#dialog').replaceChildren();
  conversationIndex.clear();userIndex.clear();reviewIndex.clear();queueReviews.clear();
  $('#app').innerHTML='<div class="login"><div class="loginIdentity">'+brand+'</div><div class="loginArea"><div class="card"><h1>Sign in</h1><p>Use the username and personal access key issued by your administrator.</p><form id="login"><div id="notice" class="notice" role="alert" hidden></div><label for="username">Username</label><input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required><label for="key">Personal access key</label><div class="keyRow"><input id="key" type="password" autocomplete="off" spellcheck="false" required><button type="button" class="secondary" id="toggleKey" aria-controls="key" aria-pressed="false">Show key</button></div><button class="primaryWide" id="signIn">Sign in</button></form></div>'+footer+'</div></div>';
  $('#toggleKey').onclick=()=>{
@@ -316,20 +382,69 @@ function login(){
  $('#login').onsubmit=e=>{
   e.preventDefault();
   if(locked)return;
-  const submit=$('#signIn');
-  submit.textContent='Signing in…';notice('');
-  username=$('#username').value.trim();key=$('#key').value.trim();
+  const submit=$('#signIn'),field=$('#key');
+  const credentials={username:$('#username').value.trim(),key:field.value.trim()};
+  field.value='';submit.textContent='Signing in…';notice('');
   run(async()=>{
-   try{await refresh();view='Overview';message='';render();}
-   catch(e){key='';username='';$('#key').value='';throw e;}
-   finally{submit.textContent='Sign in';}
+   try{
+    const result=await raw('login',{},credentials);
+    if(!validToken(result?.sessionToken)||!result.workspace?.user)throw Error('Session recovery is unavailable on this deployment.');
+    const stored=setSession(result.sessionToken);
+    setWorkspace(result.workspace);
+    restoreWorkspace();
+    if(!stored)notice('Browser storage is unavailable. Refreshing this tab will require sign-in.',true);
+   }finally{submit.textContent='Sign in';}
   });
  };
+}
+const validToken=token=>typeof token==='string'&&/^[a-f0-9]{64}$/.test(token);
+function resume(){
+ if(!validToken(sessionToken)){setSession('');login();return;}
+ $('#app').innerHTML='<div class="login"><div class="loginIdentity">'+brand+'</div><div class="loginArea"><div class="card"><h1>Restoring workspace</h1><p role="status" id="restoreStatus">Checking your session…</p><button class="secondary" id="retryRestore" hidden>Retry connection</button></div>'+footer+'</div></div>';
+ $('#retryRestore').onclick=resume;
+ run(async()=>{
+  try{await refresh();restoreWorkspace();}
+  catch(error){
+   if(error.code==='AUTH_REQUIRED')throw error;
+   $('#restoreStatus').textContent=error.message+' Your session and saved work are still in this tab.';
+   $('#retryRestore').hidden=false;
+  }
+ });
+}
+function signOut(){
+ if(locked||(dirty&&!confirm('Discard this unfinished review?')))return;
+ run(async()=>{
+  try{await raw('logout');}
+  catch(error){if(error.code!=='AUTH_REQUIRED')throw requestError('Sign-out could not be confirmed. Try again when connected.',error.code);}
+  setSession('');storageRemove(WORKSPACE_KEY);draftKeys().forEach(storageRemove);
+  message='';login();
+ });
+}
+function refreshView(){
+ if(locked)return;
+ const snapshot=readCurrentDraft?.();
+ const previousUser=db.user.id;
+ const scroll=window.scrollY,dialogScroll=$('#dialog').scrollTop;
+ run(async()=>{
+  await refresh();
+  if(db.user.id!==previousUser){restoreWorkspace();return;}
+  const assignment=editableAssignment(reviewId),changed=snapshot&&assignment&&snapshot.stamp!==assignmentStamp(assignment);
+  if(snapshot&&assignment&&!changed)draftInMemory=snapshot;
+  const reportId=$('#dialog').open?openedReportId:'';
+  const invalidReview=reviewId&&!assignment;
+  message=invalidReview?'That evaluation is no longer available for editing.':changed?'The assignment or rubric changed. The previous draft was discarded.':'Workspace updated.';
+  if(invalidReview||changed){clearDraft(reviewId);resetEvaluation();if(changed)reviewId=assignment.id;}
+  if(reportId&&!reviewIndex.has(reportId))$('#dialog').close();
+  pruneDrafts();
+  render();
+  if(reportId&&reviewIndex.has(reportId))report(reportId);
+  restoreScroll(scroll,dialogScroll);
+ });
 }
 function openView(tab,beforeRender){
  if(locked||!leaveReview())return;
  if(beforeRender)beforeRender();
- view=tab;message='';mobileOpen=false;render();$('#pageTitle').focus();
+ view=tab;message='';mobileOpen=false;render();$('#pageTitle').focus();saveWorkspace();
 }
 function toggleNavigation(){
  const shell=$('.shell'),toggle=$('#navToggle');
@@ -351,20 +466,170 @@ function initialLetters(name){
  return String(name||'').trim().split(/\s+/u).filter(Boolean).slice(0,2).map(word=>Array.from(word)[0].toLocaleUpperCase()).join('')||'SQ';
 }
 const avatar=name=>'<span class="avatar" aria-hidden="true">'+esc(initialLetters(name))+'</span>';
+function permittedTabs(){return ['Overview','Queue','Reviews',...(manager()?['Import','Sampling','Coaching']:[]),...(admin()?['Settings']:[])];}
 function render(){
  if(!db)return login();
- const tabs=['Overview','Queue','Reviews',...(manager()?['Import','Sampling','Coaching']:[]),...(admin()?['Settings']:[])];
+ const tabs=permittedTabs();
  if(!tabs.includes(view))view='Overview';
  const groups=navGroups.map(([label,items])=>[label,items.filter(t=>tabs.includes(t))]).filter(([,items])=>items.length);
  const nav=groups.map(([label,items])=>'<div class="navGroup"><p>'+label+'</p>'+items.map(t=>'<button data-tab="'+t+'" aria-label="'+names[t]+'" title="'+names[t]+'" '+(view===t?'class="active" aria-current="page"':'')+'>'+icon(t)+'<span class="navText">'+names[t]+'</span></button>').join('')+'</div>').join('');
  const area=groups.find(([,items])=>items.includes(view))[0];
- $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.2</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
+ $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.2.1</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>openView(b.dataset.tab));
  $('#navToggle').onclick=toggleNavigation;$('#scrim').onclick=toggleNavigation;
  $('.shell').onkeydown=e=>{if(e.key==='Escape'&&mobileOpen){toggleNavigation();$('#navToggle').focus();}};
- $('#logout').onclick=()=>{if(locked||!leaveReview())return;message='';if($('#dialog').open)$('#dialog').close();$('#dialog').replaceChildren();login();};
- $('#refresh').onclick=()=>{if(!leaveReview())return;run(async()=>{const old=db;try{await refresh();message='Workspace updated.';render();}catch(e){if(db===old&&view==='Queue')queue();throw e;}});};
+ $('#logout').onclick=signOut;
+ $('#refresh').onclick=refreshView;
  ({Overview:overview,Queue:queue,Import:importPage,Sampling:sampling,Reviews:reports,Coaching:coaching,Settings:settings})[view]();
+}
+// Recovery stores UI choices and eligible draft fields, never the workspace snapshot.
+const FILTER_KEYS={
+ overview:['from','to','team','staff','search'],
+ staff:['page','sort','direction','sortOpen'],
+ queue:['search','team','staff','reviewer','sample','status','from','to','page','sort','direction','sortOpen','cohortCriteria'],
+ reports:['search','team','staff','reviewer','sample','status','from','to','min','max','critical','page','sort','direction','sortOpen','cohortCriteria'],
+ coaching:['search','status','page','cohortCriteria'],
+ settings:['search','section'],
+ sampling:['team','staff','reviewer','method','maximum','targetSearch']
+};
+const FILTER_VIEW={overview:'Overview',staff:'Overview',queue:'Queue',reports:'Reviews',coaching:'Coaching',settings:'Settings',sampling:'Sampling'};
+const allowedStatuses={
+ queue:['Pending','Submitted','Approved','Returned'],
+ reports:['Submitted','Approved','Returned'],
+ coaching:['Open','Due soon','Overdue','Completed']
+};
+const isDateInput=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value);
+function unsafeDraftText(value){
+ if(/(?:https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[^\s@]+|[a-f0-9]{64}|(?:password|access key|api key|credit card|customer name|phone number|postal address|পাসওয়ার্ড|ফোন নম্বর)\s*[:=]\s*\S)/iu.test(value))return true;
+ const withoutDates=value.replace(/\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b/g,'');
+ return /(?:\p{Nd}[\s().-]*){7,}\p{Nd}/u.test(withoutDates)||
+  /(?:^|\n)\s*(?:\[\d{1,2}:\d{2}(?::\d{2})?\]\s*)?(?:customer|agent|user|support|visitor|গ্রাহক|এজেন্ট)\s*:/iu.test(value);
+}
+function cohortIds(criteria){
+ return new Set(db.conversations.filter(c=>
+  (!criteria.team||c.team===criteria.team)&&(!criteria.staff||c.assignee===criteria.staff)&&okDate(c.importedAt,criteria)).map(c=>String(c.id)));
+}
+function filterValue(name,key,value){
+ if(['page','sort'].includes(key))return Number.isInteger(value)&&value>=0&&value<=10000?value:undefined;
+ if(key==='direction')return [-1,1].includes(value)?value:undefined;
+ if(key==='sortOpen')return typeof value==='boolean'?value:undefined;
+ if(key==='cohortCriteria'){
+  if(!value||typeof value!=='object')return;
+  const criteria={};
+  for(const field of ['team','staff','from','to']){
+   const checked=filterValue(name,field,value[field]);
+   if(checked)criteria[field]=checked;
+  }
+  return Object.keys(criteria).length?criteria:undefined;
+ }
+ if(typeof value!=='string'||value.length>300||(!value&&key!=='maximum'))return;
+ switch(key){
+  case 'search':case 'targetSearch':return unsafeDraftText(value)?undefined:value;
+  case 'from':case 'to':return isDateInput(value)?value:undefined;
+  case 'team':case 'staff':return db.conversations.some(c=>c[key==='team'?'team':'assignee']===value)?value:undefined;
+  case 'reviewer':return manager()&&db.users.some(u=>u.id===value)?value:undefined;
+  case 'sample':case 'method':return ['Random','Targeted'].includes(value)?value:undefined;
+  case 'status':return allowedStatuses[name]?.includes(value)?value:undefined;
+  case 'critical':return ['yes','no'].includes(value)?value:undefined;
+  case 'section':return admin()&&Object.hasOwn(settingsSections,value)?value:undefined;
+  case 'min':case 'max':return Number.isFinite(Number(value))&&Number(value)>=0&&Number(value)<=100?value:undefined;
+  case 'maximum':return /^\d{1,3}$/.test(value)&&Number(value)>=1&&Number(value)<=100?value:undefined;
+ }
+}
+function recoverableFilters(source){
+ const permitted=permittedTabs(),result={};
+ for(const [name,keys] of Object.entries(FILTER_KEYS)){
+  if(!permitted.includes(FILTER_VIEW[name])||!source?.[name])continue;
+  const state=Object.create(null);
+  for(const key of keys){
+   const value=filterValue(name,key,source[name][key]);
+   if(value!==undefined)state[key]=value;
+  }
+  result[name]=state;
+ }
+ return result;
+}
+function editableAssignment(id){
+ if(!db||!id||queueReviews.has(id))return null;
+ return db.queue.find(q=>q.id===id&&q.reviewerId===db.user.id&&q.state==='Pending')||null;
+}
+function assignmentStamp(q){
+ const criteria=db.rubric.criteria.map(c=>[c.id,c.weight]);
+ return JSON.stringify([q.id,q.conversationId,q.reviewerId,q.sampleType,q.createdAt,db.rubric.version,criteria]);
+}
+function draftStorageKey(id){
+ return DRAFT_PREFIX+[db.user.id,id,db.rubric.version].map(value=>encodeURIComponent(value)).join(':');
+}
+function clearDraft(id){if(db&&id)storageRemove(draftStorageKey(id));}
+function pruneDrafts(){
+ const eligible=new Map(db.queue.filter(q=>q.reviewerId===db.user.id&&q.state==='Pending'&&!queueReviews.has(q.id))
+  .map(q=>[draftStorageKey(q.id),assignmentStamp(q)]));
+ for(const name of draftKeys()){
+  const stamp=eligible.get(name);
+  if(!stamp||storageRead(name)?.stamp!==stamp)storageRemove(name);
+ }
+}
+function saveWorkspace(){
+ if(!db||restoring)return;
+ storageWrite(WORKSPACE_KEY,{
+  owner:db.user.id,view,filters:recoverableFilters(filters),compact,mobileOpen,reviewId,openedReportId:$('#dialog').open?openedReportId:'',
+  scroll:window.scrollY,dialogScroll:$('#dialog').scrollTop
+ });
+}
+function restoreScroll(scroll,dialogScroll){
+ requestAnimationFrame(()=>{
+  window.scrollTo(0,Number.isFinite(scroll)?Math.max(0,scroll):0);
+  if($('#dialog').open)$('#dialog').scrollTop=Number.isFinite(dialogScroll)?Math.max(0,dialogScroll):0;
+  restoring=false;
+  saveWorkspace();
+ });
+}
+function restoreWorkspace(){
+ const saved=storageRead(WORKSPACE_KEY),sameOwner=saved?.owner===db.user.id;
+ const initial=sameOwner?saved:{};
+ pruneDrafts();
+ restoring=true;
+ view=permittedTabs().includes(initial.view)?initial.view:'Overview';
+ compact=initial.compact===true;mobileOpen=initial.mobileOpen===true;
+ filters=recoverableFilters(initial.filters);
+ for(const state of Object.values(filters))if(state.cohortCriteria)state.cohort=cohortIds(state.cohortCriteria);
+ reviewId=view==='Queue'&&editableAssignment(initial.reviewId)?initial.reviewId:'';
+ message=view==='Queue'&&initial.reviewId&&!reviewId?'That evaluation is no longer available for editing.':'';
+ openedReportId='';
+ render();
+ if(!reviewId&&typeof initial.openedReportId==='string'&&reviewIndex.has(initial.openedReportId))report(initial.openedReportId);
+ restoreScroll(initial.scroll,initial.dialogScroll);
+}
+let saveTimer;
+function scheduleWorkspaceSave(){
+ if(!db||restoring||saveTimer)return;
+ saveTimer=setTimeout(()=>{saveTimer=null;saveWorkspace();},120);
+}
+document.addEventListener('input',saveWorkspace);
+document.addEventListener('change',saveWorkspace);
+document.addEventListener('click',saveWorkspace);
+window.addEventListener('scroll',scheduleWorkspaceSave,{passive:true});
+$('#dialog').addEventListener('scroll',scheduleWorkspaceSave,{passive:true});
+window.addEventListener('pagehide',saveWorkspace);
+const draftTextFields={concern:120,feedback:2000,positive:1000,improvement:1000,criticalEvidence:1500};
+function draftForStorage(snapshot){
+ let omitted=false;
+ function textValue(value,max){
+  if(!value)return '';
+  if(!snapshot.redacted||value.length>max||unsafeDraftText(value)){omitted=true;return '';}
+  return value;
+ }
+ const value={
+  stamp:snapshot.stamp,redacted:snapshot.redacted,
+  ratings:snapshot.data.ratings.map(r=>({id:r.id,value:r.value,evidence:textValue(r.evidence,1000)})),
+  outcome:snapshot.data.outcome,critical:snapshot.data.critical
+ };
+ for(const [field,max] of Object.entries(draftTextFields))value[field]=textValue(snapshot.data[field],max);
+ value.omitted=omitted;
+ return value;
+}
+function draftText(value,max,permitted){
+ return permitted&&typeof value==='string'&&value.length<=max&&!unsafeDraftText(value)?value:'';
 }
 function table(headers,rows,fallback='No records match. Try changing your filters.'){
  return rows.length?'<div class="tablewrap" tabindex="0" role="region" aria-label="Results"><table><thead><tr>'+headers.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':empty(fallback);
@@ -430,7 +695,7 @@ function connectFilters(state,draw,root=$('.filterPanel')){
  };
  root.querySelector('.clearFilters').onclick=()=>{
   for(const el of fields){delete state[el.dataset.filter];el.value='';}
-  delete state.status;delete state.cohort;state.page=0;refreshFilters();
+  delete state.status;delete state.cohort;delete state.cohortCriteria;state.page=0;refreshFilters();
  };
  wireFilters(state,refreshFilters,root);
  return refreshFilters;
@@ -442,7 +707,7 @@ function recordCount(target,visible,total,kind){
  target.textContent=visible+' of '+total+' '+kind;
 }
 function pageTable(root,state,headers,rows,cells,fallback,redraw,actionLabel='Actions'){
- const col=state.sort??0,direction=state.direction??1,key=headers[col][1];
+ const col=headers[state.sort]?state.sort:0,direction=state.direction??1,key=headers[col][1];
  const sorted=rows.slice().sort((a,b)=>{
   const x=key(a),y=key(b);
   if(x==null||y==null)return x==null?(y==null?0:1):-1;
@@ -471,9 +736,10 @@ function link(c){
 function readRatings(r){try{const v=JSON.parse(r.ratings);return Array.isArray(v)?v.filter(x=>x&&typeof x==='object'):[];}catch{return [];}}
 const queueStatuses=['','Pending','Submitted','Approved','Returned'];
 function queue(){
- const assignment=db.queue.find(q=>q.id===reviewId);
- if(assignment&&assignment.state==='Pending'&&assignment.reviewerId===db.user.id)return reviewForm(assignment);
- reviewId='';dirty=false;
+ const assignment=editableAssignment(reviewId);
+ if(assignment)return reviewForm(assignment);
+ if(reviewId)clearDraft(reviewId);
+ resetEvaluation();
  $('#pageTitle').textContent=names.Queue;$('#pageTitle').nextElementSibling.hidden=false;$('#crumbCurrent').textContent=names.Queue;
  const f=filterState('queue');
  const tabs=queueStatuses.map(value=>'<button type="button" aria-pressed="false" data-queue-status="'+value+'">'+(value||'All')+' <span class="tabCount"></span></button>').join('');
@@ -593,7 +859,7 @@ function overview(){
    chart('Staff QA performance',points(groupedScores(random,r=>r.staff).slice(0,10)))+
    chart('Review completion',completion.some(r=>r.value)?completion:[],Math.max(1,...completion.map(r=>r.value)),'Assign chats to start tracking reviews.')+
    chart('Team QA performance',points(groupedScores(random,r=>r.team).filter(r=>r.n>=5).slice(0,10)),100,'Team comparisons require five approved random scores per team.')+'</div></div>';
-  const cohort=(f.from||f.to||f.team||f.staff)?{cohort:ids}:{};
+  const cohort=(f.from||f.to||f.team||f.staff)?{cohort:ids,cohortCriteria:{from:f.from,to:f.to,team:f.team,staff:f.staff}}:{};
   const actions={
    random:()=>jump('Reviews','reports',{...cohort,status:'Approved',sample:'Random'}),
    targeted:()=>jump('Reviews','reports',{...cohort,status:'Approved',sample:'Targeted'}),
@@ -661,7 +927,7 @@ function criterionCard(c,i){
 function reviewForm(q){
  $('#pageTitle').textContent='Evaluate conversation';$('#pageTitle').nextElementSibling.hidden=true;$('#crumbCurrent').textContent='Evaluation';
  const id=q.id,c=convo(q.conversationId),rub=db.rubric;
- const summary='<section class="card reviewSummary" aria-label="Evaluation summary"><h2>Evaluation summary</h2><div class="scoreReadout"><small id="scoreLabel">Provisional QA score</small><strong id="score">—</strong><small id="points">0 points earned · 0 applicable</small></div><span id="progress" role="status"></span><div class="bar" aria-hidden="true"><span id="ratedBar"></span></div><div class="summaryCounts" id="ratingCounts"></div><p id="evidenceOutstanding" class="summaryStatus"></p><p id="criticalSummary" class="summaryStatus"></p><p id="readiness" class="summaryStatus" role="status"></p><div id="criteriaLinks" class="summaryLinks" aria-label="Jump to incomplete criteria"></div><button type="submit">Submit evaluation</button></section>';
+ const summary='<section class="card reviewSummary" aria-label="Evaluation summary"><h2>Evaluation summary</h2><div class="scoreReadout"><small id="scoreLabel">Provisional QA score</small><strong id="score">—</strong><small id="points">0 points earned · 0 applicable</small></div><span id="progress" role="status"></span><div class="bar" aria-hidden="true"><span id="ratedBar"></span></div><div class="summaryCounts" id="ratingCounts"></div><p id="evidenceOutstanding" class="summaryStatus"></p><p id="criticalSummary" class="summaryStatus"></p><p id="readiness" class="summaryStatus" role="status"></p><label class="draftConsent"><input id="draftConsent" type="checkbox" aria-describedby="draftPrivacy"> Save redacted notes in this tab</label><small id="draftPrivacy">Keep transcripts, personal information and credentials out of notes.</small><p id="draftStatus" class="summaryStatus" role="status"></p><div id="criteriaLinks" class="summaryLinks" aria-label="Jump to incomplete criteria"></div><button type="submit">Submit evaluation</button></section>';
  $('#content').innerHTML='<div class="card chatHeader"><div class="row between eyeline"><button class="secondary" id="back">← Back to queue</button>'+link(c)+'</div><div class="sectionHead"><h2 id="reviewTitle" tabindex="-1">'+esc(c.assignee||'Assigned chat')+'</h2>'+status(q.sampleType)+'</div>'+metaList([
   ['Team',c.team||'Unspecified'],['Session ID',c.id??q.conversationId],['Reviewer',userName(q.reviewerId)],
   ['Chat started (Colombo)',c.createdAt?dateTime(c.createdAt):''],['Assigned (Colombo)',c.assignedAt?dateTime(c.assignedAt):''],
@@ -674,10 +940,50 @@ function reviewForm(q){
   toggle:form.querySelector('[data-evidence="'+i+'"]'),award:$('#award'+i),optional:false
  }));
  let showValidation=false;
- $('#back').onclick=()=>{if(leaveReview())queue();};
+ readCurrentDraft=readDraft;
+ $('#back').onclick=()=>{if(leaveReview()){queue();saveWorkspace();}};
  function read(){
   const ratings=fields.map(({criterion,input},i)=>({id:criterion.id,value:form.querySelector('[name=r'+i+']:checked')?.value,evidence:input.value}));
   return {queueId:id,version:rub.version,ratings,critical:$('#critical').checked,criticalEvidence:$('#criticalEvidence').value,concern:$('#concern').value,outcome:$('#outcome').value,feedback:$('#feedback').value,positive:$('#positive').value,improvement:$('#improvement').value};
+ }
+ const stamp=assignmentStamp(q),storageKey=draftStorageKey(id);
+ const consent=$('#draftConsent'),indicator=$('#draftStatus');
+ function readDraft(){return {stamp,data:read(),dirty,redacted:consent.checked};}
+ function persistDraft(){
+  if(!dirty)return;
+  const stored=draftForStorage(readDraft());
+  const saved=storageWrite(storageKey,stored);
+  if(!saved)storageRemove(storageKey);
+  draftFullySaved=saved&&!stored.omitted;
+  indicator.textContent=!saved?'Draft recovery unavailable in this tab.':
+   stored.omitted?'Draft saved in this tab. Recovery unavailable for unconfirmed or sensitive notes.':'Draft saved in this tab.';
+ }
+ function restoreDraft(){
+  const memory=draftInMemory;draftInMemory=null;
+  const saved=storageRead(storageKey);
+  const fromMemory=memory?.stamp===stamp;
+  const source=fromMemory?memory.data:saved;
+  if(!source||(!fromMemory&&saved.stamp!==stamp))return;
+  const permitted=fromMemory||saved.redacted===true;
+  consent.checked=fromMemory?memory.redacted===true:saved.redacted===true;
+  const entries=new Map((Array.isArray(source.ratings)?source.ratings:[]).filter(r=>r&&typeof r==='object').map(r=>[r.id,r]));
+  fields.forEach((f,i)=>{
+   const entry=entries.get(f.criterion.id);
+   if(!entry)return;
+   if(ratingByValue.has(entry.value))form.querySelector('[name=r'+i+'][value='+entry.value+']').checked=true;
+   f.input.value=fromMemory?entry.evidence:draftText(entry.evidence,1000,permitted);
+  });
+  for(const [field,max] of Object.entries(draftTextFields)){
+   $('#'+field).value=fromMemory?source[field]:draftText(source[field],max,permitted);
+  }
+  $('#outcome').value=typeof source.outcome==='string'?source.outcome:'';
+  $('#critical').checked=source.critical===true;
+  dirty=fromMemory?memory.dirty:true;
+  if(fromMemory)persistDraft();
+  else{
+   draftFullySaved=true;
+   indicator.textContent=saved.omitted?'Draft restored. Recovery was unavailable for some notes.':'Draft restored.';
+  }
  }
  function jumpTo(i){
   const f=fields[i];
@@ -738,7 +1044,10 @@ function reviewForm(q){
   return {ready,incomplete,applicable,firstMissing,data};
  }
  fields.forEach(f=>f.toggle.onclick=()=>{f.optional=!f.optional;draw();if(f.optional)f.input.focus();});
- form.oninput=()=>{dirty=true;draw();};
+ form.oninput=event=>{
+  if(event.target!==consent)dirty=true;
+  draw();persistDraft();
+ };
  form.onsubmit=e=>{
   e.preventDefault();
   if(locked)return;
@@ -753,11 +1062,11 @@ function reviewForm(q){
   if(!confirm('Submit this evaluation for approval?'))return;
   run(async()=>{
    const r=await raw('review',state.data);
-   dirty=false;reviewId='';q.state='Submitted';
+   clearDraft(id);resetEvaluation();q.state='Submitted';
    await updateAfterWrite('Submitted · '+r.score+'%');
   });
  };
- draw();
+ restoreDraft();draw();
 }
 const aliases={id:['sessionid','id'],url:['conversationurl','url'],workspace:['workspace'],bot:['bot'],team:['team'],assignee:['assignee','assignedto'],tags:['tags'],status:['conversationstatus','status'],closedBy:['closedby'],closeRole:['closerole'],createdAt:['createdat'],assignedAt:['assignedtime','assignedat'],firstResponse:['firstresponsetime','firstresponse'],closedAt:['closedtime','closedat'],csat:['csat']};
 function parseCSV(text){text=text.replace(/^\uFEFF/,'');let rows=[],row=[],cell='',quote=false;const delimiter=text.split(/\r?\n/)[0].includes('\t')?'\t':',';for(let i=0;i<text.length;i++){let c=text[i];if(c==='"'){if(quote&&text[i+1]==='"'){cell+='"';i++;}else quote=!quote;}else if(!quote&&c===delimiter){row.push(cell);cell='';}else if(!quote&&(c==='\n'||c==='\r')){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(v=>v.trim()))rows.push(row);row=[];cell='';}else cell+=c;}if(quote)throw Error('Unclosed quoted CSV field');row.push(cell);if(row.some(v=>v.trim()))rows.push(row);if(rows.length<2)throw Error('No data rows');const h=rows.shift().map(x=>x.toLowerCase().replace(/[^a-z0-9]/g,''));const map=Object.fromEntries(Object.entries(aliases).map(([k,v])=>[k,h.findIndex(x=>v.includes(x))]));for(const k of ['id','url','assignee','status'])if(map[k]<0)throw Error('Missing required field: '+k);return rows.map(r=>Object.fromEntries(Object.entries(map).filter(([,i])=>i>=0).map(([k,i])=>[k,r[i]||''])));}
@@ -820,7 +1129,7 @@ function importPage(){
 function sampling(){
  const assigned=new Set(db.queue.map(q=>String(q.conversationId)));
  const pool=db.conversations.filter(c=>!assigned.has(String(c.id))&&/^(closed|resolved|completed)$/i.test(c.status));
- const active=db.users.filter(u=>u.active==='yes');
+ const active=db.users.filter(u=>u.active==='yes'),saved=filterState('sampling');
  const methods=[
   ['Random','Random sample','Draw across eligible staff while retaining a separate random QA measure.','Sampling'],
   ['Targeted','Targeted sample','Choose specific sessions for a focused evaluation.','Queue']
@@ -849,10 +1158,16 @@ function sampling(){
   const results=rows.filter(c=>matches($('#targetSearch').value,c.id,c.assignee));
   $('#targetItems').innerHTML=results.slice(0,100).map(c=>'<label><input type="checkbox" value="'+esc(c.id)+'" '+(selection.has(String(c.id))?'checked':'')+'> '+esc(c.id)+' · '+esc(c.assignee)+'</label>').join('')+(results.length>100?'<p>Showing the first 100 matches. Search to narrow the list.</p>':'')+(!results.length?empty('No matching sessions.'):'');
  }
- for(const id of ['team','staff','reviewer'])$('#'+id).onchange=draw;
- form.querySelectorAll('[name=method]').forEach(r=>r.onchange=draw);
- $('#count').oninput=()=>drawSummary(applicable());
- $('#targetSearch').oninput=draw;
+ for(const id of ['team','staff','reviewer']){
+  if(saved[id]&&[...$('#'+id).options].some(option=>option.value===saved[id]))$('#'+id).value=saved[id];
+  $('#'+id).onchange=()=>{saved[id]=$('#'+id).value;draw();};
+ }
+ if(saved.method==='Targeted')form.querySelector('[name=method][value=Targeted]').checked=true;
+ form.querySelectorAll('[name=method]').forEach(r=>r.onchange=()=>{saved.method=method();draw();});
+ if(saved.maximum)$('#count').value=saved.maximum;
+ if(saved.targetSearch)$('#targetSearch').value=saved.targetSearch;
+ $('#count').oninput=()=>{saved.maximum=$('#count').value;drawSummary(applicable());};
+ $('#targetSearch').oninput=()=>{saved.targetSearch=$('#targetSearch').value;draw();};
  $('#targetItems').onchange=e=>{if(e.target.checked)selection.add(e.target.value);else selection.delete(e.target.value);drawSummary(applicable());};
  $('#toImport').onclick=()=>openView('Import');$('#toQueue').onclick=()=>openView('Queue');
  form.onsubmit=e=>{
@@ -865,12 +1180,13 @@ function sampling(){
  draw();
 }
 function modal(html){
+ openedReportId='';
  const d=$('#dialog');
  d.innerHTML='<div id="modalNotice" class="notice" role="status" hidden></div>'+html+'<div class="dialogClose"><button class="secondary" id="closemodal">Close</button></div>';
  if(!d.open)d.showModal();
  $('#closemodal').onclick=()=>d.close();
 }
-$('#dialog').onclose=()=>{if(!$('#dialog').open)$('#dialog').replaceChildren();};
+$('#dialog').onclose=()=>{if(!$('#dialog').open){openedReportId='';$('#dialog').replaceChildren();saveWorkspace();}};
 $('#dialog').oncancel=e=>{if(locked)e.preventDefault();};
 function reports(){
  const f=filterState('reports');
@@ -931,6 +1247,8 @@ function report(id){
   });
  }
  if($('#newcoach'))$('#newcoach').onclick=()=>coachForm(r);
+ openedReportId=id;
+ saveWorkspace();
 }
 function coachForm(r){
  modal('<h2>Assign coaching · '+esc(r.staff)+'</h2><p>Original review '+esc(r.conversationId)+' · '+pct(scoreOf(r.score))+'</p><form id="cf"><label for="issue">Identified weakness</label><textarea id="issue" required maxlength="500"></textarea><label for="action">Recommended coaching action</label><textarea id="action" required maxlength="1000"></textarea><label for="expected">Expected improvement</label><textarea id="expected" required maxlength="1000"></textarea><label for="due">Follow-up due</label><input id="due" type="date" required><button style="margin-top:12px">Assign coaching</button></form>');
@@ -1056,5 +1374,6 @@ function rubricSettings(root){
   run(async()=>{await raw('rubric',{criteria:read()});await updateAfterWrite('New rubric version saved.');});
  };
 }
-login();
+sessionToken=storageRead(SESSION_KEY);
+resume();
 </script></body></html>
