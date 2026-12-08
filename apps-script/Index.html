@@ -239,20 +239,146 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--danger)}
 }
 @media(max-width:355px){.summaryCounts{font-size:.72rem}.reviewSummary .summaryCounts{grid-template-columns:1fr 1fr}.breadcrumb{font-size:.76rem}}
 @media(prefers-reduced-motion:reduce){button,.linkButton,nav button{transition:none}}
+
+/* Split evaluation workspace */
+.workspace-split{display:grid;grid-template-columns:minmax(0,var(--qa,35fr)) 14px minmax(0,var(--chat,65fr));height:clamp(500px,calc(100dvh - 240px),820px);margin-top:12px}
+.workspace-pane{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px}
+.workspace-qa{padding:0 9px 9px;background:#f3f6fa;container-type:inline-size}
+.workspace-staff{padding:8px 12px;margin:0 0 7px}
+.workspace-staff .eyeline{margin-bottom:4px;gap:5px}
+.workspace-staff .sectionHead{margin:0;align-items:center}
+.workspace-staff h2{font-size:1.1rem}
+.workspace-staff .detailList{margin-top:5px;padding-top:5px;gap:4px 10px}
+.workspace-staff .detailList dd{margin-top:0}
+.workspace-actions{gap:5px;flex-wrap:wrap}
+.workspace-staff button,.workspace-staff .linkButton,.workspace-controls button,.workspace-chat-header button,.workspace-chat-header summary{min-height:30px;padding:4px 8px;font-size:.82rem}
+.workspace-home:fullscreen{max-width:none;width:100%;overflow:auto;background:var(--bg,#f3f6fa);padding:10px 14px}
+.workspace-home:fullscreen .pageHeading{margin:0 0 7px}
+.workspace-qa .criteriaList{gap:7px}
+.workspace-qa .criterionCard{padding:8px 9px 6px}
+.workspace-qa .criterionCard p{margin:4px 0 5px}
+.workspace-qa .evidenceTools{min-height:26px}
+.workspace-qa .ratingChoice{padding:4px 6px;min-height:42px}
+@container (max-width:420px){.workspace-qa .ratingChoices{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.workspace-qa .reviewLayout{display:flex;flex-direction:column;gap:0}
+.workspace-qa .reviewLayout>div,.workspace-qa .reviewSummary{width:100%}
+.workspace-qa .reviewSummary{position:sticky;top:0;z-index:3;padding:5px 8px;margin-bottom:6px;border-radius:0 0 10px 10px;box-shadow:0 4px 10px #142a4022}
+.workspace-qa .reviewSummary h2{margin:0;font-size:1rem}
+.workspace-qa .reviewSummary .scoreReadout{background:none;padding:3px 6px;margin:0}
+.workspace-qa .reviewSummary .scoreReadout strong{font-size:1.35rem}
+.workspace-qa .reviewSummary button[type=submit]{display:inline-block;width:auto;min-height:30px;padding:4px 10px}
+.workspace-score-head{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
+.workspace-qa .reviewSummary details{max-height:32dvh;overflow:auto}
+.workspace-qa .reviewSummary summary{cursor:pointer;font-size:.83rem}
+.workspace-qa #progress{font-size:.82rem}
+.workspace-qa .summaryStatus,.workspace-qa #draftStatus{margin:3px 0}
+.workspace-qa .bar{margin:3px 0}
+.workspace-divider{position:relative;cursor:col-resize;touch-action:none}
+.workspace-divider:after{content:'';position:absolute;inset:0 4px;background:#9abeb9;border-radius:5px}
+.workspace-divider:hover:after,.workspace-divider:focus-visible:after{background:var(--accent)}
+.workspace-chat{display:flex;flex-direction:column;background:white}
+.workspace-chat-header{padding:5px 8px;background:white;border-bottom:1px solid var(--line)}
+.workspace-chat-header h2{margin:0;font-size:1rem}
+.workspace-chat-header summary{cursor:pointer;box-sizing:border-box}
+.workspace-chat-header p{margin:4px 0 0;font-size:.85rem}
+.workspace-chat iframe{display:block;flex:1;min-height:0;width:100%;border:0;background:white}
+.workspace-controls button[aria-pressed=true]{background:#e0f3ef;border-color:#7eb8a9;color:#075d51}
+.workspace-split:not([data-mode=split]){grid-template-columns:minmax(0,1fr)}
+.workspace-split[data-mode=qa] .workspace-chat,.workspace-split[data-mode=chat] .workspace-qa,.workspace-split:not([data-mode=split]) .workspace-divider{display:none}
+@media(max-width:930px){.workspace-split{height:auto;grid-template-columns:minmax(0,1fr);gap:12px}.workspace-pane{height:clamp(380px,65dvh,640px)}.workspace-divider{display:none}}
+@media(max-width:480px){.workspace-score-head{display:grid;grid-template-columns:minmax(0,1fr) auto}.workspace-score-head h2{grid-column:1/-1}.workspace-qa .reviewSummary button[type=submit]{padding-inline:7px;font-size:.8rem}}
 </style></head><body><div id="busy" role="status" aria-label="Working" hidden>Working…</div><div id="app"></div><dialog id="dialog"></dialog><script>
 'use strict';
 const $=s=>document.querySelector(s), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const native=typeof google!=='undefined'&&google.script&&google.script.run;
+const ICX_ORIGIN='https://cs003.icxglobal.ai';
+function embeddedConversation(c){
+ try{
+  const url=new URL(c.url);
+  return url.origin===ICX_ORIGIN&&!url.username&&!url.password&&(url.pathname!=='/'||url.search||url.hash)?url.href:'';
+ }catch{return '';}
+}
+const workspaceModes=[['split','Split view'],['qa','Expand evaluation'],['chat','Expand conversation']];
+function mountEvaluationWorkspace(form,conversationUrl){
+ const preferenceKey='service-quality:v1.3:evaluation-layout:'+encodeURIComponent(db.user.id);
+ let preferences;
+ try{preferences=JSON.parse(localStorage.getItem(preferenceKey));}catch{/* Local preferences are optional. */}
+ let ratio=Number.isFinite(preferences?.ratio)?preferences.ratio:35;
+ const workspace=document.createElement('div');
+ workspace.className='workspace-split';
+ workspace.dataset.mode=workspaceModes.some(([mode])=>mode===preferences?.mode)?preferences.mode:'split';
+ function saveLayout(){
+  try{localStorage.setItem(preferenceKey,JSON.stringify({ratio,mode:workspace.dataset.mode}));}catch{/* Local preferences are optional. */}
+ }
+ workspace.innerHTML='<section class="workspace-pane workspace-qa" tabindex="0" aria-label="QA evaluation"></section><div class="workspace-divider" role="separator" tabindex="0" aria-label="Resize evaluation and conversation" aria-orientation="vertical" aria-valuemin="35" aria-valuemax="70"></div><section class="workspace-pane workspace-chat" tabindex="0" aria-label="Conversation preview"><div class="workspace-chat-header"><div class="row between workspace-actions"><h2>Original conversation</h2><div class="row workspace-actions"><button type="button" class="secondary">Reload conversation</button></div></div><details><summary>ICX help</summary><p>If the chat is unavailable, use Open original chat to check access or sign in to ICX. Then select Reload conversation.</p></details></div></section>';
+ const [qa,divider,chat]=workspace.children;
+ function loadConversation(){
+  const frame=document.createElement('iframe');
+  frame.title='Assigned ICX conversation';
+  frame.referrerPolicy='no-referrer';
+  frame.setAttribute('sandbox','allow-scripts allow-same-origin');
+  frame.src=conversationUrl;
+  chat.querySelector('iframe')?.remove();
+  chat.append(frame);
+ }
+ chat.querySelector('button').onclick=loadConversation;
+ loadConversation();
+ const controls=document.createElement('div');
+ controls.className='workspace-controls row';controls.setAttribute('role','group');controls.setAttribute('aria-label','Evaluation workspace view');
+ for(const [mode,label] of workspaceModes){
+  const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;
+  button.setAttribute('aria-pressed',String(mode===workspace.dataset.mode));
+  button.onclick=()=>{
+   workspace.dataset.mode=mode;
+   saveLayout();
+   [...controls.children].forEach(control=>control.setAttribute('aria-pressed',String(control===button)));
+  };
+  controls.append(button);
+ }
+ form.before(controls,workspace);qa.append(form);
+ qa.addEventListener('scroll',scheduleWorkspaceSave,{passive:true});
+ const summary=form.querySelector('.reviewSummary');
+ const header=document.createElement('div');header.className='workspace-score-head';
+ header.append(summary.querySelector('h2'),summary.querySelector('.scoreReadout'),summary.querySelector('button[type=submit]'));
+ summary.prepend(header);
+ const details=document.createElement('details');
+ const label=document.createElement('summary');label.textContent='Score details and draft settings';
+ details.append(label,...Array.from(summary.children).filter(child=>!['progress','readiness','draftStatus'].includes(child.id)&&child!==header&&!child.matches('.bar')));
+ summary.append(details);
+ function resize(value){
+  ratio=Math.min(70,Math.max(35,value));
+  workspace.style.setProperty('--qa',ratio+'fr');workspace.style.setProperty('--chat',(100-ratio)+'fr');
+  divider.setAttribute('aria-valuenow',String(ratio));
+ }
+ resize(ratio);
+ divider.onkeydown=event=>{
+  const keys={ArrowLeft:ratio-3,ArrowRight:ratio+3,Home:35,End:70};
+  if(!Object.hasOwn(keys,event.key))return;
+  event.preventDefault();resize(keys[event.key]);saveLayout();
+ };
+ divider.onpointerdown=event=>{if(event.button===0)divider.setPointerCapture(event.pointerId);};
+ divider.onpointermove=event=>{
+  if(!divider.hasPointerCapture(event.pointerId))return;
+  const bounds=workspace.getBoundingClientRect();
+  resize(Math.round(100*(event.clientX-bounds.left)/bounds.width));
+ };
+ divider.onlostpointercapture=saveLayout;
+ return qa;
+}
+document.addEventListener('fullscreenchange',()=>{
+ const control=$('#workspaceFullscreen');
+ if(control)control.textContent=document.fullscreenElement?'Exit full screen':'Full screen';
+});
 const ENDPOINT='https://script.google.com/macros/s/AKfycbwacxXI4iqZUqMteY2beRrttJX0drBewlAgxbS-ajUME76LVdEvobFl8mfI6AYh44TUYg/exec';
 let sessionToken='',db=null,view='Overview',message='',locked=false,reviewId='',openedReportId='',dirty=false,compact=false,mobileOpen=false;
-let readCurrentDraft=null,draftInMemory=null,draftFullySaved=false,restoring=false;
+let readCurrentDraft=null,draftInMemory=null,draftFullySaved=false,restoring=false,evaluationNav=null;
 let filters={};
 const names={Overview:'Overview',Queue:'Review queue',Import:'Import chats',Sampling:'Assign reviews',Reviews:'QA reports',Coaching:'Coaching',Settings:'Settings'};
 const descriptions={Overview:'Review coverage and service quality at a glance.',Queue:'Find assignments and continue evaluations.',Reviews:'Review scores, evidence and approval decisions.',Import:'Add closed conversations from an ICX export.',Sampling:'Create random or targeted review assignments.',Coaching:'Track actions and verify follow-up evidence.',Settings:'Manage access and the active scoring rubric.'};
 const icons={Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',Queue:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',Reviews:'M5 3h14v18H5z M8 8h8M8 12h8M8 16h5',Import:'M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5',Sampling:'M3 5h4l10 14h4m-4-4 4 4-4 3M3 19h4l4-5m3-4 3-5h4',Coaching:'M3 5h18v13H9l-6 3z M7 11h2m2 0h2m2 0h2',Settings:'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4',check:'m5 12 4 4L19 6',warning:'M12 3 2 20h20z M12 9v4m0 3v1',cross:'m6 6 12 12M18 6 6 18',minus:'M5 12h14',external:'M13 4h7v7m0-7-9 9m7 0v7H4V6h7',arrow:'M5 12h14m-6-6 6 6-6 6',menu:'M4 6h16M4 12h16M4 18h16'};
 const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
 const brand='<div class="brand">'+"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\" aria-hidden=\"true\"><rect width=\"48\" height=\"48\" rx=\"11\" fill=\"#11444d\"/><path d=\"M11 14a4 4 0 0 1 4-4h18a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H22l-8 6v-6a4 4 0 0 1-3-4z\" fill=\"none\" stroke=\"#94f1dc\" stroke-width=\"2.6\" stroke-linejoin=\"round\"/><path d=\"m18 21 4 4 8-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"+'<div class="brandText"><strong>Service Quality</strong><small>Quality Assurance &amp; Coaching</small></div></div>';
-const footer='<footer>Service Quality V1.2.2 | Developed by Robi</footer>';
+const footer='<footer>Service Quality V1.3 | Developed by Robi</footer>';
 const manager=()=>['admin','manager'].includes(db.user.role);
 const admin=()=>db.user.role==='admin';
 function notice(t,bad=false){
@@ -364,7 +490,7 @@ function leaveReview(){
  return true;
 }
 function resetEvaluation(){
- dirty=false;draftFullySaved=false;readCurrentDraft=null;draftInMemory=null;reviewId='';
+ dirty=false;draftFullySaved=false;readCurrentDraft=null;draftInMemory=null;reviewId='';evaluationNav=null;
 }
 window.addEventListener('beforeunload',event=>{
  if(dirty&&!draftFullySaved){event.preventDefault();event.returnValue='';}
@@ -442,19 +568,31 @@ function refreshView(){
  });
 }
 function openView(tab,beforeRender){
+ const wasReview=Boolean(reviewId);
  if(locked||!leaveReview())return;
  if(beforeRender)beforeRender();
- view=tab;message='';mobileOpen=false;render();$('#pageTitle').focus();saveWorkspace();
+ view=tab;message='';if(!wasReview)mobileOpen=false;
+ render();$('#pageTitle').focus();saveWorkspace();
+}
+function syncNavigation(){
+ const shell=$('.shell'),isMobile=matchMedia('(max-width:850px)').matches;
+ const current=evaluationNav||{compact,mobileOpen};
+ shell.classList.toggle('compact',current.compact);
+ shell.classList.toggle('mobileOpen',current.mobileOpen);
+ $('#navToggle').setAttribute('aria-expanded',String(isMobile?current.mobileOpen:!current.compact));
 }
 function toggleNavigation(){
- const shell=$('.shell'),toggle=$('#navToggle');
  if(matchMedia('(max-width:850px)').matches){
-  mobileOpen=!mobileOpen;shell.classList.toggle('mobileOpen',mobileOpen);
-  if(mobileOpen)($('#sidebar [aria-current]')||$('#sidebar button'))?.focus();
-  else toggle.focus();
+  if(evaluationNav)evaluationNav.mobileOpen=!evaluationNav.mobileOpen;
+  else mobileOpen=!mobileOpen;
+  syncNavigation();
+  if(evaluationNav?.mobileOpen??mobileOpen)($('#sidebar [aria-current]')||$('#sidebar button'))?.focus();
+  else $('#navToggle').focus();
+  return;
  }
- else{compact=!compact;shell.classList.toggle('compact',compact);}
- toggle.setAttribute('aria-expanded',String(matchMedia('(max-width:850px)').matches?mobileOpen:!compact));
+ if(evaluationNav)evaluationNav.compact=!evaluationNav.compact;
+ else compact=!compact;
+ syncNavigation();
 }
 const navGroups=[
  ['Workspace',['Overview','Queue','Reviews']],
@@ -474,10 +612,10 @@ function render(){
  const groups=navGroups.map(([label,items])=>[label,items.filter(t=>tabs.includes(t))]).filter(([,items])=>items.length);
  const nav=groups.map(([label,items])=>'<div class="navGroup"><p>'+label+'</p>'+items.map(t=>'<button data-tab="'+t+'" aria-label="'+names[t]+'" title="'+names[t]+'" '+(view===t?'class="active" aria-current="page"':'')+'>'+icon(t)+'<span class="navText">'+names[t]+'</span></button>').join('')+'</div>').join('');
  const area=groups.find(([,items])=>items.includes(view))[0];
- $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.2.2</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
+ $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.3</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>openView(b.dataset.tab));
  $('#navToggle').onclick=toggleNavigation;$('#scrim').onclick=toggleNavigation;
- $('.shell').onkeydown=e=>{if(e.key==='Escape'&&mobileOpen){toggleNavigation();$('#navToggle').focus();}};
+ $('.shell').onkeydown=e=>{if(e.key==='Escape'&&(evaluationNav?.mobileOpen??mobileOpen)){toggleNavigation();$('#navToggle').focus();}};
  $('#logout').onclick=signOut;
  $('#refresh').onclick=refreshView;
  ({Overview:overview,Queue:queue,Import:importPage,Sampling:sampling,Reviews:reports,Coaching:coaching,Settings:settings})[view]();
@@ -549,9 +687,12 @@ function recoverableFilters(source){
  }
  return result;
 }
+function canEditAssignment(q){
+ return q.reviewerId===db.user.id&&q.state==='Pending'&&!queueReviews.has(q.id);
+}
 function editableAssignment(id){
- if(!db||!id||queueReviews.has(id))return null;
- return db.queue.find(q=>q.id===id&&q.reviewerId===db.user.id&&q.state==='Pending')||null;
+ if(!db||!id)return null;
+ return db.queue.find(q=>q.id===id&&canEditAssignment(q))||null;
 }
 function assignmentStamp(q){
  const criteria=db.rubric.criteria.map(c=>[c.id,c.weight]);
@@ -573,7 +714,8 @@ function saveWorkspace(){
  if(!db||restoring)return;
  storageWrite(WORKSPACE_KEY,{
   owner:db.user.id,view,filters:recoverableFilters(filters),compact,mobileOpen,reviewId,openedReportId:$('#dialog').open?openedReportId:'',
-  scroll:window.scrollY,dialogScroll:$('#dialog').scrollTop
+  scroll:window.scrollY,dialogScroll:$('#dialog').scrollTop,
+  ...($('.workspace-qa')?{evaluationScroll:$('.workspace-qa').scrollTop}:{})
  });
 }
 function restoreScroll(scroll,dialogScroll){
@@ -585,6 +727,7 @@ function restoreScroll(scroll,dialogScroll){
  });
 }
 function restoreWorkspace(){
+ evaluationNav=null;
  const saved=storageRead(WORKSPACE_KEY),sameOwner=saved?.owner===db.user.id;
  const initial=sameOwner?saved:{};
  pruneDrafts();
@@ -598,6 +741,8 @@ function restoreWorkspace(){
  openedReportId='';
  render();
  if(!reviewId&&typeof initial.openedReportId==='string'&&reviewIndex.has(initial.openedReportId))report(initial.openedReportId);
+ const pane=$('.workspace-qa');
+ if(pane&&Number.isFinite(initial.evaluationScroll))pane.scrollTop=Math.max(0,initial.evaluationScroll);
  restoreScroll(initial.scroll,initial.dialogScroll);
 }
 let saveTimer;
@@ -740,6 +885,10 @@ function queue(){
  if(assignment)return reviewForm(assignment);
  if(reviewId)clearDraft(reviewId);
  resetEvaluation();
+ syncNavigation();
+ const main=$('main');
+ if(document.fullscreenElement===main)document.exitFullscreen().catch(()=>{});
+ main.classList.remove('workspace-home');
  $('#pageTitle').textContent=names.Queue;$('#pageTitle').nextElementSibling.hidden=false;$('#crumbCurrent').textContent=names.Queue;
  const f=filterState('queue');
  const tabs=queueStatuses.map(value=>'<button type="button" aria-pressed="false" data-queue-status="'+value+'">'+(value||'All')+' <span class="tabCount"></span></button>').join('');
@@ -760,7 +909,7 @@ function queue(){
   recordCount($('#queueResult'),rows.length,assignments.length,'assignments');
   pageTable($('#queueData'),f,[['Session ID',x=>x.q.conversationId],['Staff',x=>x.c.assignee],['Team',x=>x.c.team],['Reviewer',x=>userName(x.q.reviewerId)],['Sample',x=>x.q.sampleType],['Status',x=>x.state],['Assigned',x=>x.q.createdAt]],rows,({q,c,r,state})=>[
    esc(q.conversationId),esc(c.assignee),esc(c.team||'—'),esc(userName(q.reviewerId)),status(q.sampleType),status(state),esc(date(q.createdAt)), '<div class="actions">'+link(c)+' '+(r?button('View review','report',r.id):q.state==='Pending'&&q.reviewerId===db.user.id?button('Start review','review',q.id).replace('class="secondary"','class="primaryAction"'):'')+'</div>'],manager()?'Assign chats or adjust your filters.':'No matching assignments. Try changing the filters.',draw);
-  bind('review',id=>{reviewId=id;queue();$('#reviewTitle').focus();});bind('report',report);
+  bind('review',openAssignedReview);bind('report',report);
  }
  const refreshFilters=connectFilters(f,draw);
  document.querySelectorAll('[data-queue-status]').forEach(el=>el.onclick=()=>{f.status=el.dataset.queueStatus;f.page=0;refreshFilters();});
@@ -924,24 +1073,60 @@ function criterionCard(c,i){
  '<div class="evidenceInput" id="evidence'+i+'" hidden><label for="e'+i+'">Redacted evidence or reason</label><input id="e'+i+'" maxlength="1000" aria-describedby="criterionMessage'+i+'" placeholder="Timestamp and redacted observation"></div>'+
  '<span class="criterionMessage" id="criterionMessage'+i+'" hidden></span></fieldset>';
 }
+function openAssignedReview(id){
+ if(locked||!editableAssignment(id))return;
+ const nav=evaluationNav;
+ resetEvaluation();
+ evaluationNav=nav;
+ reviewId=id;queue();$('#reviewTitle').focus();saveWorkspace();
+}
 function reviewForm(q){
+ evaluationNav??={compact:true,mobileOpen:false};
+ syncNavigation();
+ const main=$('main');main.classList.add('workspace-home');
  $('#pageTitle').textContent='Evaluate conversation';$('#pageTitle').nextElementSibling.hidden=true;$('#crumbCurrent').textContent='Evaluation';
  const id=q.id,c=convo(q.conversationId),rub=db.rubric;
+ const conversationUrl=embeddedConversation(c);
  const summary='<section class="card reviewSummary" aria-label="Evaluation summary"><h2>Evaluation summary</h2><div class="scoreReadout"><small id="scoreLabel">Provisional QA score</small><strong id="score">—</strong><small id="points">0 points earned · 0 applicable</small></div><span id="progress" role="status"></span><div class="bar" aria-hidden="true"><span id="ratedBar"></span></div><div class="summaryCounts" id="ratingCounts"></div><p id="evidenceOutstanding" class="summaryStatus"></p><p id="criticalSummary" class="summaryStatus"></p><p id="readiness" class="summaryStatus" role="status"></p><label class="draftConsent"><input id="draftConsent" type="checkbox" aria-describedby="draftPrivacy"> Save redacted notes in this tab</label><small id="draftPrivacy">Keep transcripts, personal information and credentials out of notes.</small><p id="draftStatus" class="summaryStatus" role="status"></p><div id="criteriaLinks" class="summaryLinks" aria-label="Jump to incomplete criteria"></div><button type="submit">Submit evaluation</button></section>';
- $('#content').innerHTML='<div class="card chatHeader"><div class="row between eyeline"><button class="secondary" id="back">← Back to queue</button>'+link(c)+'</div><div class="sectionHead"><h2 id="reviewTitle" tabindex="-1">'+esc(c.assignee||'Assigned chat')+'</h2>'+status(q.sampleType)+'</div>'+metaList([
+ $('#content').innerHTML='<div class="card chatHeader workspace-staff"><div class="row between eyeline workspace-actions"><div class="row workspace-actions" role="group" aria-label="Review navigation"><button type="button" class="secondary" id="back">← Back to queue</button><button type="button" class="secondary" id="previousReview">Previous review</button><button type="button" class="secondary" id="nextReview">Next review</button></div><div class="row workspace-actions"><button type="button" class="secondary" id="workspaceFullscreen">Full screen</button>'+link(c)+'</div></div><div class="sectionHead"><h2 id="reviewTitle" tabindex="-1">'+esc(c.assignee||'Assigned chat')+'</h2>'+status(q.sampleType)+'</div>'+metaList([
   ['Team',c.team||'Unspecified'],['Session ID',c.id??q.conversationId],['Reviewer',userName(q.reviewerId)],
   importTimestamp('Chat started',c.createdAt),importTimestamp('Assigned',c.assignedAt),
   importTimestamp('Closed',c.closedAt),[firstResponseLabel(c.firstResponse),c.firstResponse]
  ])+'</div><form id="scoreform" class="reviewLayout" novalidate>'+summary+'<div><div class="sectionHead"><div><h2>Evaluation · '+esc(rub.version)+'</h2><p>Use timestamps and redacted evidence. Do not paste transcripts or personal information.</p></div></div><p>Assess Banglish and informal language for clarity and respect. Judge the agent’s actions in context, including outcomes outside their control.</p><div class="criteriaList">'+rub.criteria.map(criterionCard).join('')+'</div>'+
  '<div class="card reviewFields"><h2>Outcome and feedback</h2><div class="grid filters"><label>Customer concern category<input id="concern" required maxlength="120" placeholder="e.g. Billing support"></label><label>Resolution outcome<select required id="outcome"><option value="">Choose an outcome</option>'+options(['Resolved','Escalated correctly','Unresolved','Customer disconnected','Cannot verify'])+'</select></label></div><label for="feedback">Actionable feedback</label><textarea id="feedback" required maxlength="2000"></textarea><div class="grid"><label>Positive observations<textarea id="positive" maxlength="1000"></textarea></label><label>Areas for improvement<textarea id="improvement" maxlength="1000"></textarea></label></div><div class="criticalFields"><label><input type="checkbox" id="critical"> Critical failure identified</label><div id="criticalFields" hidden><label for="criticalEvidence">Critical failure evidence</label><textarea id="criticalEvidence" maxlength="1500" placeholder="Document the issue and applicable SOP"></textarea></div></div><p id="formIssue" class="criterionMessage" role="alert" hidden></p><div class="finalActions"><button type="submit">Submit for approval</button></div></div></div></form>';
  const form=$('#scoreform');
+ const evaluationPane=conversationUrl?mountEvaluationWorkspace(form,conversationUrl):null;
  const fields=rub.criteria.map((criterion,i)=>({
   criterion,box:$('#criterion'+i),input:$('#e'+i),wrapper:$('#evidence'+i),warning:$('#criterionMessage'+i),
   toggle:form.querySelector('[data-evidence="'+i+'"]'),award:$('#award'+i),optional:false
  }));
  let showValidation=false;
  readCurrentDraft=readDraft;
- $('#back').onclick=()=>{if(leaveReview()){queue();saveWorkspace();}};
+ $('#back').onclick=()=>{if(!locked&&leaveReview()){queue();$('#pageTitle').focus();saveWorkspace();}};
+ const fullscreen=$('#workspaceFullscreen');
+ fullscreen.disabled=!document.fullscreenEnabled||typeof main.requestFullscreen!=='function';
+ if(fullscreen.disabled)fullscreen.title='Full screen is unavailable in this browser view';
+ if(document.fullscreenElement===main)fullscreen.textContent='Exit full screen';
+ fullscreen.onclick=async()=>{
+  try{
+   if(document.fullscreenElement===main)await document.exitFullscreen();
+   else await main.requestFullscreen();
+  }catch{notice('Full screen is unavailable in this browser view.',true);}
+ };
+ const eligible=db.queue.filter(canEditAssignment);
+ const current=eligible.findIndex(assignment=>assignment.id===id);
+ for(const [selector,neighbor] of [['#previousReview',eligible[current-1]],['#nextReview',eligible[current+1]]]){
+  const button=$(selector);
+  button.disabled=!neighbor;
+  button.onclick=()=>{
+   if(locked||!neighbor||!editableAssignment(neighbor.id))return;
+   if(dirty){
+    persistDraft();
+    if(!draftFullySaved&&!confirm('Some unsaved draft content cannot be restored. Leave this review anyway?'))return;
+   }
+   openAssignedReview(neighbor.id);
+  };
+ }
  function read(){
   const ratings=fields.map(({criterion,input},i)=>({id:criterion.id,value:form.querySelector('[name=r'+i+']:checked')?.value,evidence:input.value}));
   return {queueId:id,version:rub.version,ratings,critical:$('#critical').checked,criticalEvidence:$('#criticalEvidence').value,concern:$('#concern').value,outcome:$('#outcome').value,feedback:$('#feedback').value,positive:$('#positive').value,improvement:$('#improvement').value};
@@ -988,7 +1173,10 @@ function reviewForm(q){
  function jumpTo(i){
   const f=fields[i];
   (f.box.querySelector(':checked')?f.input:f.box.querySelector('input')).focus({preventScroll:true});
-  f.box.scrollIntoView({block:'center'});
+  if(evaluationPane){
+   const availableTop=form.querySelector('.reviewSummary').getBoundingClientRect().bottom;
+   evaluationPane.scrollTop+=f.box.getBoundingClientRect().top-availableTop-12;
+  }else f.box.scrollIntoView({block:'center'});
  }
  function draw(){
   const data=read(),counts={pass:0,partial:0,fail:0,na:0},incomplete=[];
@@ -1059,7 +1247,10 @@ function reviewForm(q){
    else if(state.firstMissing)$('#'+state.firstMissing[1]).focus();
    return;
   }
-  if(!confirm('Submit this evaluation for approval?'))return;
+  if(reviewId!==id||editableAssignment(id)?.conversationId!==q.conversationId){
+   notice('This assignment is no longer active. Return to the review queue and reopen it.',true);return;
+  }
+  if(!confirm('Submit the evaluation for session '+q.conversationId+'? Confirm this matches the conversation you reviewed.'))return;
   run(async()=>{
    const r=await raw('review',state.data);
    clearDraft(id);resetEvaluation();q.state='Submitted';
