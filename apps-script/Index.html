@@ -241,6 +241,7 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--danger)}
 @media(prefers-reduced-motion:reduce){button,.linkButton,nav button{transition:none}}
 
 /* Split evaluation workspace */
+.workspace-home{max-width:none;margin-inline:0;padding-inline:10px}
 .workspace-split{display:grid;grid-template-columns:minmax(0,var(--qa,35fr)) 14px minmax(0,var(--chat,65fr));height:clamp(500px,calc(100dvh - 240px),820px);margin-top:12px}
 .workspace-pane{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px}
 .workspace-qa{padding:0 9px 9px;background:#f3f6fa;container-type:inline-size}
@@ -252,7 +253,7 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--danger)}
 .workspace-staff .detailList dd{margin-top:0}
 .workspace-actions{gap:5px;flex-wrap:wrap}
 .workspace-staff button,.workspace-staff .linkButton,.workspace-controls button,.workspace-chat-header button,.workspace-chat-header summary{min-height:30px;padding:4px 8px;font-size:.82rem}
-.workspace-home:fullscreen{max-width:none;width:100%;overflow:auto;background:var(--bg,#f3f6fa);padding:10px 14px}
+.workspace-home:fullscreen{width:100%;overflow:auto;background:var(--bg,#f3f6fa);padding-block:10px}
 .workspace-home:fullscreen .pageHeading{margin:0 0 7px}
 .workspace-qa .criteriaList{gap:7px}
 .workspace-qa .criterionCard{padding:8px 9px 6px}
@@ -378,7 +379,7 @@ const descriptions={Overview:'Review coverage and service quality at a glance.',
 const icons={Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',Queue:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',Reviews:'M5 3h14v18H5z M8 8h8M8 12h8M8 16h5',Import:'M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5',Sampling:'M3 5h4l10 14h4m-4-4 4 4-4 3M3 19h4l4-5m3-4 3-5h4',Coaching:'M3 5h18v13H9l-6 3z M7 11h2m2 0h2m2 0h2',Settings:'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4',check:'m5 12 4 4L19 6',warning:'M12 3 2 20h20z M12 9v4m0 3v1',cross:'m6 6 12 12M18 6 6 18',minus:'M5 12h14',external:'M13 4h7v7m0-7-9 9m7 0v7H4V6h7',arrow:'M5 12h14m-6-6 6 6-6 6',menu:'M4 6h16M4 12h16M4 18h16'};
 const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
 const brand='<div class="brand">'+"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\" aria-hidden=\"true\"><rect width=\"48\" height=\"48\" rx=\"11\" fill=\"#11444d\"/><path d=\"M11 14a4 4 0 0 1 4-4h18a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H22l-8 6v-6a4 4 0 0 1-3-4z\" fill=\"none\" stroke=\"#94f1dc\" stroke-width=\"2.6\" stroke-linejoin=\"round\"/><path d=\"m18 21 4 4 8-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"+'<div class="brandText"><strong>Service Quality</strong><small>Quality Assurance &amp; Coaching</small></div></div>';
-const footer='<footer>Service Quality V1.3 | Developed by Robi</footer>';
+const footer='<footer>Service Quality V1.3.1 | Developed by Robi</footer>';
 const manager=()=>['admin','manager'].includes(db.user.role);
 const admin=()=>db.user.role==='admin';
 function notice(t,bad=false){
@@ -612,7 +613,7 @@ function render(){
  const groups=navGroups.map(([label,items])=>[label,items.filter(t=>tabs.includes(t))]).filter(([,items])=>items.length);
  const nav=groups.map(([label,items])=>'<div class="navGroup"><p>'+label+'</p>'+items.map(t=>'<button data-tab="'+t+'" aria-label="'+names[t]+'" title="'+names[t]+'" '+(view===t?'class="active" aria-current="page"':'')+'>'+icon(t)+'<span class="navText">'+names[t]+'</span></button>').join('')+'</div>').join('');
  const area=groups.find(([,items])=>items.includes(view))[0];
- $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.3</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
+ $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.3.1</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>openView(b.dataset.tab));
  $('#navToggle').onclick=toggleNavigation;$('#scrim').onclick=toggleNavigation;
  $('.shell').onkeydown=e=>{if(e.key==='Escape'&&(evaluationNav?.mobileOpen??mobileOpen)){toggleNavigation();$('#navToggle').focus();}};
