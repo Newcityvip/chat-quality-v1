@@ -6,7 +6,7 @@ function app(){
  const ss={getId:()=> 'test',getSheetByName:n=>store.get(n),insertSheet:n=>{const s=sheet();store.set(n,s);return s;}};
  activeSheet=ss;
  const htmlCalls=[];
- const htmlOutput={setTitle(...args){htmlCalls.push(['title',...args]);return this;},addMetaTag(...args){htmlCalls.push(['meta',...args]);return this;},setFaviconUrl(...args){htmlCalls.push(['favicon',...args]);return this;}};
+ const htmlOutput={setTitle(...args){htmlCalls.push(['title',...args]);return this;},addMetaTag(...args){htmlCalls.push(['meta',...args]);return this;}};
  const ctx=vm.createContext({Date:TestDate,SpreadsheetApp:{getActiveSpreadsheet:()=>activeSheet,openById:()=>ss,flush(){},getUi:()=>({showModalDialog(html){initialKey=html.match(/value="([a-f0-9]{64})"/)[1];}})},HtmlService:{createHtmlOutput:s=>s,createHtmlOutputFromFile(name){htmlCalls.push(['file',name]);return htmlOutput;}},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},Utilities:{getUuid:()=>crypto.randomUUID(),computeDigest:(a,s)=>Array.from(crypto.createHash('sha256').update(s).digest()),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'}},LockService:{getScriptLock:()=>({waitLock(){},hasLock:()=>true,releaseLock(){}})},console:{log:s=>log.push(s)}});
  vm.runInContext(fs.readFileSync('apps-script/Code.gs','utf8'),ctx);ctx.setupDatabase();const admin=initialKey, names=new Map([[admin,'admin']]);
  function invoke(request){return JSON.parse(JSON.stringify(ctx.rpc(request)));}
@@ -231,13 +231,12 @@ test('editor operations require the configured bound spreadsheet before reading 
  assert.equal(props.get('DB_ID'),'test');
  assert.equal(log.length,0);
 });
-test('Apps Script hosted UI sets real HtmlOutput viewport and absolute favicon metadata',()=>{
+test('Apps Script hosted UI sets HtmlOutput viewport without an unsupported favicon',()=>{
  const {ctx,htmlCalls}=app();
  ctx.doGet();
  assert.deepEqual(htmlCalls,[
   ['file','Index'],['title','Service Quality | Quality Assurance & Coaching'],
   ['meta','viewport','width=device-width,initial-scale=1'],
-  ['favicon','https://newcityvip.github.io/chat-quality-v1/favicon.svg'],
  ]);
 });
 

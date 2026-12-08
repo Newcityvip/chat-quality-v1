@@ -117,8 +117,7 @@ function setupDatabase_(ss){
 function doGet(){
  return HtmlService.createHtmlOutputFromFile('Index')
   .setTitle('Service Quality | Quality Assurance & Coaching')
-  .addMetaTag('viewport','width=device-width,initial-scale=1')
-  .setFaviconUrl('https://newcityvip.github.io/chat-quality-v1/favicon.svg');
+  .addMetaTag('viewport','width=device-width,initial-scale=1');
 }
 function doPost(e) {
  try {return ContentService.createTextOutput(JSON.stringify(rpc(JSON.parse(e.postData.contents)))).setMimeType(ContentService.MimeType.JSON);}
