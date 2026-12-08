@@ -16,15 +16,17 @@ const scoring=vm.createContext();
 vm.runInContext(fs.readFileSync(path.join(root,'apps-script','Code.gs'),'utf8'),scoring);
 const fixtureKey='a'.repeat(64);
 const cssUrl='/chat-quality-v1/';
-let browser,server,base,baseline;
+let browser,server,base,baseline,workspaceBaseline;
 before(async()=>{
  if(visualCapture)fs.mkdirSync(visualCapture,{recursive:true});
  if(capture){
   fs.mkdirSync(capture,{recursive:true});
   if(process.env.QA_BASELINE_REF)baseline=execFileSync('git',['show',process.env.QA_BASELINE_REF+':index.html'],{cwd:root});
+  if(process.env.QA_WORKSPACE_BASELINE_REF)workspaceBaseline=execFileSync('git',['show',process.env.QA_WORKSPACE_BASELINE_REF+':index.html'],{cwd:root});
  }
  server=http.createServer((req,res)=>{
   if(req.url==='/baseline/'&&baseline){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(baseline);return;}
+  if(req.url==='/workspace-baseline/'&&workspaceBaseline){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(workspaceBaseline);return;}
   const file={ [cssUrl]:'index.html',[cssUrl+'favicon.svg']:'favicon.svg',[cssUrl+'docs/example-import.csv']:'docs/example-import.csv' }[new URL(req.url,'http://127.0.0.1').pathname];
   if(!file){res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',file.endsWith('.svg')?'image/svg+xml':file.endsWith('.csv')?'text/csv; charset=utf-8':'text/html; charset=utf-8');
@@ -46,8 +48,8 @@ function fixture(){
  const reviews=queue.slice(0,2).map((q,i)=>({id:'r'+i,queueId:q.id,conversationId:q.conversationId,reviewerId:q.reviewerId,staff:conversations[i].assignee,team:conversations[i].team,sampleType:q.sampleType,score:i?30:94,state:'Approved',critical:i?'yes':'no',criticalEvidence:i?'Verified exception':'',createdAt:now,approvedAt:now,ratings:JSON.stringify(rubric.criteria.map(x=>({...x,value:i?'fail':'pass'}))),rubricVersion:'V1',concern:'Billing',outcome:'Resolved',feedback:'সমস্যা ঠিক হয়েছে · shomossha thik hoyeche'}));
  return {user:admin,users:[admin,reviewer],conversations,queue,reviews,coaching:[],rubric,audit:[]};
 }
-async function setup(t,{legacy=false,u=admin,failure=false,data=fixture(),context={}}={}){
- const page=await browser.newPage({viewport:{width:1280,height:850},acceptDownloads:true,...context});
+async function setup(t,{legacy=false,u=admin,failure=false,data=fixture(),context={},suppliedPage,appPath=cssUrl}={}){
+ const page=suppliedPage??await browser.newPage({viewport:{width:1280,height:850},acceptDownloads:true,...context});
  t.after(()=>page.close());
  page.setDefaultTimeout(8000);
  const errors=[],actions=[],requests=[];
@@ -104,7 +106,7 @@ async function setup(t,{legacy=false,u=admin,failure=false,data=fixture(),contex
   if(dropAction===req.action){dropAction='';await route.abort();return;}
   await route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({ok,result,error,code})});
  });
- await page.goto(base+(legacy?'/baseline/':cssUrl));
+ await page.goto(base+(legacy?'/baseline/':appPath));
  return {page,actions,requests,errors,breakNext:(count=1,action='')=>{failures=count;failAction=action;},loseResponse:action=>{dropAction=action;},invalidate:()=>sessions.clear(),useAccount:user=>{loginUser=user;}};
 }
 async function signIn(page,username='admin',legacy=false){
@@ -957,6 +959,108 @@ test('ICX assignment workspace resizes, preserves drafts, and switches conversat
  assert.equal(await page.locator('.shell.compact').count(),0);
  assert.equal(requests.filter(req=>req.action==='review').length,0);
  assert.deepEqual(errors,[]);
+});
+
+test('evaluation spans the available width at five zoom levels with either sidebar state',async t=>{
+ const viewport={width:1920,height:1080};
+ const zoomLevels=[.8,.9,1,1.1,1.25];
+ // Ordinary CI covers the equivalent layout viewports. The release audit also drives native Chrome zoom.
+ const nativeZoom=process.env.QA_NATIVE_ZOOM==='1';
+ const releaseBrowser=nativeZoom?await chromium.launchPersistentContext('',{
+  executablePath:process.env.CHROMIUM_PATH,headless:true,viewport
+ }):null;
+ try{
+  const settings=releaseBrowser?.pages()[0];
+  if(settings)await settings.goto('chrome://settings/appearance');
+  const cases=workspaceBaseline?[
+   {file:'before',appPath:'/workspace-baseline/'},{file:'after',appPath:cssUrl}
+  ]:[{file:'after',appPath:cssUrl}];
+  for(const {file,appPath} of cases){
+   if(settings)await settings.evaluate(()=>chrome.settingsPrivate.setDefaultZoom(1));
+   const data=fixture();data.rubric=workspaceRubric;
+   data.conversations.find(row=>row.id==='OTHER').url='https://cs003.icxglobal.ai/conversation/WIDTH-TEST';
+   const suppliedPage=await releaseBrowser?.newPage();
+   const {page,errors}=await setup(t,{u:reviewer,data,context:{viewport},suppliedPage,appPath});
+   await page.route('https://cs003.icxglobal.ai/conversation/WIDTH-TEST',route=>route.fulfill({
+    contentType:'text/html',body:'<h2>Conversation preview fixture</h2><p>No customer data is used in this layout test.</p>'
+   }));
+   await signIn(page,'reviewer');
+   assert.equal(await page.locator('main').evaluate(main=>getComputedStyle(main).maxWidth),'1660px');
+   await startReview(page,'OTHER');
+   await page.frameLocator('iframe[title="Assigned ICX conversation"]').getByRole('heading',{name:'Conversation preview fixture'}).waitFor();
+   const toggle=page.getByRole('button',{name:'Toggle navigation'});
+   const measure=()=>page.evaluate(()=>{
+    const bounds=selector=>document.querySelector(selector).getBoundingClientRect().toJSON();
+    const sidebar=document.querySelector('aside');
+    const edge=document.fullscreenElement||getComputedStyle(sidebar).display==='none'?0:sidebar.getBoundingClientRect().right;
+    const viewport=document.documentElement.clientWidth;
+    return {
+     edge,viewport,overflow:document.documentElement.scrollWidth-viewport,
+     staff:bounds('.workspace-staff'),controls:bounds('.workspace-controls'),split:bounds('.workspace-split'),
+     qa:bounds('.workspace-qa'),chat:bounds('.workspace-chat')
+    };
+   });
+   const verifyWidth=layout=>{
+    assert.ok(layout.overflow<=1,'Outer document overflows horizontally');
+    for(const rect of [layout.staff,layout.controls,layout.split]){
+     assert.ok(rect.left-layout.edge>=8&&rect.left-layout.edge<=12,'Left edge gutter outside 8–12 CSS px');
+     assert.ok(layout.viewport-rect.right>=8&&layout.viewport-rect.right<=12,'Right edge gutter outside 8–12 CSS px');
+    }
+   };
+   for(const zoom of zoomLevels){
+    const width=Math.round(viewport.width/zoom);
+    if(settings){
+     assert.equal(await settings.evaluate(z=>chrome.settingsPrivate.setDefaultZoom(z),zoom),true);
+     await page.waitForFunction(({zoom,width})=>Math.abs(devicePixelRatio-zoom)<.01&&Math.abs(innerWidth-width)<=1,{zoom,width});
+    }else await page.setViewportSize({width,height:Math.round(viewport.height/zoom)});
+    for(const sidebar of ['collapsed','expanded']){
+     assert.equal(await toggle.getAttribute('aria-expanded'),String(sidebar==='expanded'));
+     const layout=await measure();
+     if(file==='before'){
+      assert.ok(layout.split.left-layout.edge>12);
+      assert.ok(layout.viewport-layout.split.right>12);
+     }else{
+      verifyWidth(layout);
+      assert.ok(Math.abs(layout.qa.width/(layout.qa.width+layout.chat.width)-.35)<.001);
+      assert.ok(Math.abs(layout.qa.left-layout.split.left)<=1);
+      assert.ok(Math.abs(layout.chat.right-layout.split.right)<=1);
+     }
+     if(capture&&(zoom===.8||zoom===1)){
+      await page.evaluate(()=>window.scrollTo(0,0));
+      await shot(page,'v131-'+file+'-'+Math.round(zoom*100)+'-'+sidebar);
+     }
+     await toggle.click();
+    }
+   }
+   if(file==='after'){
+    await page.getByRole('button',{name:'Expand evaluation'}).click();
+    let layout=await measure();
+    verifyWidth(layout);
+    assert.equal(layout.qa.width,layout.split.width);
+    await page.getByRole('button',{name:'Expand conversation'}).click();
+    layout=await measure();
+    verifyWidth(layout);
+    assert.equal(layout.chat.width,layout.split.width);
+    await page.getByRole('button',{name:'Split view'}).click();
+    await page.getByRole('button',{name:'Full screen',exact:true}).click();
+    await page.getByRole('button',{name:'Exit full screen',exact:true}).waitFor();
+    verifyWidth(await measure());
+    await page.getByRole('button',{name:'Exit full screen',exact:true}).click();
+    await page.getByRole('button',{name:'Full screen',exact:true}).waitFor();
+    if(settings){
+     assert.equal(await settings.evaluate(()=>chrome.settingsPrivate.setDefaultZoom(1)),true);
+     await page.waitForFunction(()=>devicePixelRatio===1);
+    }
+    await page.setViewportSize({width:390,height:844});
+    layout=await measure();
+    verifyWidth(layout);
+    assert.ok(layout.qa.bottom<=layout.chat.top,'Mobile panes should stack');
+    assert.equal(await page.getByRole('separator').isVisible(),false);
+    assert.deepEqual(errors,[]);
+   }
+   await page.close();
+  }
+ }finally{await releaseBrowser?.close();}
 });
 
 test('Chromium honors both iframe framing headers and isolates an allowed cross-origin frame',async t=>{
