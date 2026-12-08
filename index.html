@@ -252,7 +252,7 @@ const descriptions={Overview:'Review coverage and service quality at a glance.',
 const icons={Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',Queue:'M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1',Reviews:'M5 3h14v18H5z M8 8h8M8 12h8M8 16h5',Import:'M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5',Sampling:'M3 5h4l10 14h4m-4-4 4 4-4 3M3 19h4l4-5m3-4 3-5h4',Coaching:'M3 5h18v13H9l-6 3z M7 11h2m2 0h2m2 0h2',Settings:'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4',check:'m5 12 4 4L19 6',warning:'M12 3 2 20h20z M12 9v4m0 3v1',cross:'m6 6 12 12M18 6 6 18',minus:'M5 12h14',external:'M13 4h7v7m0-7-9 9m7 0v7H4V6h7',arrow:'M5 12h14m-6-6 6 6-6 6',menu:'M4 6h16M4 12h16M4 18h16'};
 const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
 const brand='<div class="brand">'+"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\" aria-hidden=\"true\"><rect width=\"48\" height=\"48\" rx=\"11\" fill=\"#11444d\"/><path d=\"M11 14a4 4 0 0 1 4-4h18a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H22l-8 6v-6a4 4 0 0 1-3-4z\" fill=\"none\" stroke=\"#94f1dc\" stroke-width=\"2.6\" stroke-linejoin=\"round\"/><path d=\"m18 21 4 4 8-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"+'<div class="brandText"><strong>Service Quality</strong><small>Quality Assurance &amp; Coaching</small></div></div>';
-const footer='<footer>Service Quality V1.2.1 | Developed by Robi</footer>';
+const footer='<footer>Service Quality V1.2.2 | Developed by Robi</footer>';
 const manager=()=>['admin','manager'].includes(db.user.role);
 const admin=()=>db.user.role==='admin';
 function notice(t,bad=false){
@@ -474,7 +474,7 @@ function render(){
  const groups=navGroups.map(([label,items])=>[label,items.filter(t=>tabs.includes(t))]).filter(([,items])=>items.length);
  const nav=groups.map(([label,items])=>'<div class="navGroup"><p>'+label+'</p>'+items.map(t=>'<button data-tab="'+t+'" aria-label="'+names[t]+'" title="'+names[t]+'" '+(view===t?'class="active" aria-current="page"':'')+'>'+icon(t)+'<span class="navText">'+names[t]+'</span></button>').join('')+'</div>').join('');
  const area=groups.find(([,items])=>items.includes(view))[0];
- $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.2.1</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
+ $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.2.2</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>openView(b.dataset.tab));
  $('#navToggle').onclick=toggleNavigation;$('#scrim').onclick=toggleNavigation;
  $('.shell').onkeydown=e=>{if(e.key==='Escape'&&mobileOpen){toggleNavigation();$('#navToggle').focus();}};
@@ -930,8 +930,8 @@ function reviewForm(q){
  const summary='<section class="card reviewSummary" aria-label="Evaluation summary"><h2>Evaluation summary</h2><div class="scoreReadout"><small id="scoreLabel">Provisional QA score</small><strong id="score">—</strong><small id="points">0 points earned · 0 applicable</small></div><span id="progress" role="status"></span><div class="bar" aria-hidden="true"><span id="ratedBar"></span></div><div class="summaryCounts" id="ratingCounts"></div><p id="evidenceOutstanding" class="summaryStatus"></p><p id="criticalSummary" class="summaryStatus"></p><p id="readiness" class="summaryStatus" role="status"></p><label class="draftConsent"><input id="draftConsent" type="checkbox" aria-describedby="draftPrivacy"> Save redacted notes in this tab</label><small id="draftPrivacy">Keep transcripts, personal information and credentials out of notes.</small><p id="draftStatus" class="summaryStatus" role="status"></p><div id="criteriaLinks" class="summaryLinks" aria-label="Jump to incomplete criteria"></div><button type="submit">Submit evaluation</button></section>';
  $('#content').innerHTML='<div class="card chatHeader"><div class="row between eyeline"><button class="secondary" id="back">← Back to queue</button>'+link(c)+'</div><div class="sectionHead"><h2 id="reviewTitle" tabindex="-1">'+esc(c.assignee||'Assigned chat')+'</h2>'+status(q.sampleType)+'</div>'+metaList([
   ['Team',c.team||'Unspecified'],['Session ID',c.id??q.conversationId],['Reviewer',userName(q.reviewerId)],
-  ['Chat started (Colombo)',c.createdAt?dateTime(c.createdAt):''],['Assigned (Colombo)',c.assignedAt?dateTime(c.assignedAt):''],
-  ['Closed (Colombo)',c.closedAt?dateTime(c.closedAt):''],['First response',c.firstResponse]
+  importTimestamp('Chat started',c.createdAt),importTimestamp('Assigned',c.assignedAt),
+  importTimestamp('Closed',c.closedAt),[firstResponseLabel(c.firstResponse),c.firstResponse]
  ])+'</div><form id="scoreform" class="reviewLayout" novalidate>'+summary+'<div><div class="sectionHead"><div><h2>Evaluation · '+esc(rub.version)+'</h2><p>Use timestamps and redacted evidence. Do not paste transcripts or personal information.</p></div></div><p>Assess Banglish and informal language for clarity and respect. Judge the agent’s actions in context, including outcomes outside their control.</p><div class="criteriaList">'+rub.criteria.map(criterionCard).join('')+'</div>'+
  '<div class="card reviewFields"><h2>Outcome and feedback</h2><div class="grid filters"><label>Customer concern category<input id="concern" required maxlength="120" placeholder="e.g. Billing support"></label><label>Resolution outcome<select required id="outcome"><option value="">Choose an outcome</option>'+options(['Resolved','Escalated correctly','Unresolved','Customer disconnected','Cannot verify'])+'</select></label></div><label for="feedback">Actionable feedback</label><textarea id="feedback" required maxlength="2000"></textarea><div class="grid"><label>Positive observations<textarea id="positive" maxlength="1000"></textarea></label><label>Areas for improvement<textarea id="improvement" maxlength="1000"></textarea></label></div><div class="criticalFields"><label><input type="checkbox" id="critical"> Critical failure identified</label><div id="criticalFields" hidden><label for="criticalEvidence">Critical failure evidence</label><textarea id="criticalEvidence" maxlength="1500" placeholder="Document the issue and applicable SOP"></textarea></div></div><p id="formIssue" class="criterionMessage" role="alert" hidden></p><div class="finalActions"><button type="submit">Submit for approval</button></div></div></div></form>';
  const form=$('#scoreform');
@@ -1068,14 +1068,94 @@ function reviewForm(q){
  };
  restoreDraft();draw();
 }
-const aliases={id:['sessionid','id'],url:['conversationurl','url'],workspace:['workspace'],bot:['bot'],team:['team'],assignee:['assignee','assignedto'],tags:['tags'],status:['conversationstatus','status'],closedBy:['closedby'],closeRole:['closerole'],createdAt:['createdat'],assignedAt:['assignedtime','assignedat'],firstResponse:['firstresponsetime','firstresponse'],closedAt:['closedtime','closedat'],csat:['csat']};
-function parseCSV(text){text=text.replace(/^\uFEFF/,'');let rows=[],row=[],cell='',quote=false;const delimiter=text.split(/\r?\n/)[0].includes('\t')?'\t':',';for(let i=0;i<text.length;i++){let c=text[i];if(c==='"'){if(quote&&text[i+1]==='"'){cell+='"';i++;}else quote=!quote;}else if(!quote&&c===delimiter){row.push(cell);cell='';}else if(!quote&&(c==='\n'||c==='\r')){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(v=>v.trim()))rows.push(row);row=[];cell='';}else cell+=c;}if(quote)throw Error('Unclosed quoted CSV field');row.push(cell);if(row.some(v=>v.trim()))rows.push(row);if(rows.length<2)throw Error('No data rows');const h=rows.shift().map(x=>x.toLowerCase().replace(/[^a-z0-9]/g,''));const map=Object.fromEntries(Object.entries(aliases).map(([k,v])=>[k,h.findIndex(x=>v.includes(x))]));for(const k of ['id','url','assignee','status'])if(map[k]<0)throw Error('Missing required field: '+k);return rows.map(r=>Object.fromEntries(Object.entries(map).filter(([,i])=>i>=0).map(([k,i])=>[k,r[i]||''])));}
+// Explicit allowlist. Contact fields, message text and transcripts never enter an import row.
+const importHeaders={
+ id:['sessionid','id'],url:['conversationlink','conversationurl','url'],workspace:['workspacename','workspace'],
+ bot:['botname','bot'],team:['teamname','team'],assignee:['assigneename','assignee','assignedto'],
+ tags:['tagnames','tags'],status:['conversationstatus','status'],closedBy:['closedbyname','closedby'],
+ closeRole:['closerole','closedbyrole','closedrole'],createdAt:['createdat','createdtime'],
+ assignedAt:['assignedat','assignedtime'],firstResponse:['firstresponsetime','firstresponse','firstresponseat','firstresponseduration'],
+ closedAt:['closedat','closedtime'],csat:['csat','csatscore']
+};
+function parseCSV(text){
+ text=text.replace(/^\uFEFF/,'');
+ const delimiter=text.split(/[\r\n]/,1)[0].includes('\t')?'\t':',';
+ const rows=[];
+ let columns,headers,row=[],cell='',quoted=false,closedQuote=false,malformed=false;
+ function finishCell(){
+  row.push(cell);cell='';closedQuote=false;
+ }
+ function finishRow(){
+  finishCell();
+  if(malformed||row.some(value=>value.trim())){
+   if(!columns){
+    if(malformed)throw Error('Invalid CSV header row.');
+    headers=row.map(value=>value.toLowerCase().replace(/[^a-z0-9]/g,''));
+    columns=Object.entries(importHeaders).map(([field,aliases])=>[field,aliases.map(alias=>headers.indexOf(alias)).find(index=>index>=0)??-1]);
+    const missing=columns.filter(([field,index])=>['id','url','assignee','status'].includes(field)&&index<0);
+    if(missing.length)throw Error('Missing required column(s): '+missing.map(([field])=>importHeaders[field][0]).join(', '));
+   }else{
+    if(malformed||row.length!==headers.length)rows.push(null);
+    else rows.push(Object.fromEntries(columns.filter(([,index])=>index>=0).map(([field,index])=>[field,row[index]])));
+   }
+  }
+  row=[];malformed=false;
+ }
+ for(let i=0;i<text.length;i++){
+  const char=text[i];
+  if(quoted){
+   if(char!=='"')cell+=char;
+   else if(text[i+1]==='"'){cell+='"';i++;}
+   else{quoted=false;closedQuote=true;}
+  }else if(char===delimiter)finishCell();
+  else if(char==='\n'||char==='\r'){
+   if(char==='\r'&&text[i+1]==='\n')i++;
+   finishRow();
+  }else if(char==='"'&&!cell&&!closedQuote)quoted=true;
+  else{
+   if(char==='"'||(closedQuote&&!/\s/.test(char)))malformed=true;
+   cell+=char;
+  }
+ }
+ if(quoted)throw Error('Unclosed quoted CSV field.');
+ if(cell||row.length||closedQuote)finishRow();
+ if(!rows.length)throw Error('No data rows.');
+ return rows;
+}
+function previewImport(source,existing){
+ const known=new Set(existing.map(c=>String(c.id))),eligible=[],staff=new Map();
+ let excluded=0,unassigned=0,invalid=0,duplicate=0;
+ for(const row of source){
+  if(!row){invalid++;continue;}
+  for(const field of ['id','url','assignee','status'])row[field]=row[field].trim();
+  if(/^(?:unassigned|not assigned|none|n\/a|null|[-—])?$/i.test(row.assignee)){unassigned++;continue;}
+  if(row.status&&!/^(closed|resolved|completed)$/i.test(row.status)){excluded++;continue;}
+  const validUrl=/^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:[/?#]|$)/i.test(row.url)&&!/[\s\\]/.test(row.url)&&link(row)!=='—';
+  if(!row.id||row.id.length>200||row.assignee.length>150||!row.status||!validUrl||row.url.length>1500){invalid++;continue;}
+  if(known.has(row.id)){duplicate++;continue;}
+  known.add(row.id);eligible.push(row);
+  staff.set(row.assignee,(staff.get(row.assignee)||0)+1);
+ }
+ return {eligible,staff,excluded,unassigned,invalid,duplicate,total:source.length};
+}
+function firstResponseLabel(value){
+ const text=String(value??'').trim();
+ // A calendar date is a timestamp. Bare clocks and numbers have no reliable type or units.
+ if(/^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})(?:[T\s]|$)/i.test(text))return 'First response timestamp (as exported)';
+ if(/^(?:\d+(?:\.\d+)?\s*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)\s*)+$/i.test(text)||/^P(?=\d|T\d)(?:\d+(?:[.,]\d+)?[YMWD])*(?:T(?:\d+(?:[.,]\d+)?[HMS])+)?$/i.test(text))return 'First response duration';
+ return 'First response (as exported)';
+}
+function importTimestamp(label,value){
+ const text=String(value??'').trim();
+ if(Number.isFinite(verifiedChatTime(text)))return [label+' (Colombo)',dateTime(text.replace(' ','T'))];
+ return [label+' (as exported)',text];
+}
 function workflowSteps(labels,step){
  return '<ol class="workflowSteps">'+labels.map((label,i)=>'<li '+(i+1===step?'aria-current="step"':'')+'><span>'+(i+1<step?'✓':i+1)+'</span>'+esc(label)+'</li>').join('')+'</ol>';
 }
 const importSteps=['Select file','Validate and preview','Confirm import'];
 function importPage(){
- $('#content').innerHTML='<div id="importSteps">'+workflowSteps(importSteps,1)+'</div><section class="card"><div class="sectionHead"><div><h2>Select an ICX export</h2><p>Use UTF-8 CSV or TSV. Remove customer names, contact details and transcripts before uploading.</p></div><a class="linkButton" href="'+(native?'https://newcityvip.github.io/chat-quality-v1/':'./')+'docs/example-import.csv" download="example-import.csv" target="_blank" rel="noopener">Synthetic sample CSV</a></div><div class="drop dropZone" id="drop">'+icon('Import')+'<label for="file">Drop a file here or choose a CSV or TSV</label><input type="file" accept=".csv,.tsv,.txt" id="file"></div><ul class="importFacts"><li>Maximum file size 5 MB</li><li>Up to 500 chats per batch</li><li>Only closed, resolved or completed chats are eligible</li></ul><p><strong>Required columns</strong> · Session ID, Conversation URL, Assignee, Conversation Status</p><small>Include Team for reporting and Created at with a UTC offset for coaching follow-ups.</small></section><div id="preview"></div>';
+ $('#content').innerHTML='<div id="importSteps">'+workflowSteps(importSteps,1)+'</div><section class="card"><div class="sectionHead"><div><h2>Select an ICX export</h2><p>Use UTF-8 CSV or TSV. Remove customer names, contact details and transcripts before uploading.</p></div><a class="linkButton" href="'+(native?'https://newcityvip.github.io/chat-quality-v1/':'./')+'docs/example-import.csv" download="example-import.csv" target="_blank" rel="noopener">Synthetic sample CSV</a></div><div class="drop dropZone" id="drop">'+icon('Import')+'<label for="file">Drop a file here or choose a CSV or TSV</label><input type="file" accept=".csv,.tsv,.txt" id="file"></div><ul class="importFacts"><li>Maximum file size 25 MB</li><li>Up to 500 chats per batch</li><li>Only closed, resolved or completed chats are eligible</li></ul><p><strong>Required columns</strong> · Session ID, Conversation URL, Assignee, Conversation Status. Native ICX headers such as session_id and conversation_link are also accepted.</p><small>Unassigned chats are skipped. Include Team for reporting and Created at with a UTC offset for coaching follow-ups.</small></section><div id="preview"></div>';
  const target=$('#drop'),input=$('#file'),preview=$('#preview');
  function previewFile(file){
   if(!file||locked)return;
@@ -1083,19 +1163,11 @@ function importPage(){
   $('#importSteps').innerHTML=workflowSteps(importSteps,2);
   run(async()=>{
    notice('');
-   if(!/\.(csv|tsv|txt)$/i.test(file.name)||file.size>5e6||!file.size)throw Error('Choose a nonempty CSV or TSV file up to 5 MB.');
-   const source=parseCSV(await file.text()),known=new Set(db.conversations.map(c=>String(c.id))),eligible=[];
-   let excluded=0,invalid=0,duplicate=0;
-   for(const row of source){
-    row.id=row.id.trim();row.url=row.url.trim();row.assignee=row.assignee.trim();row.status=row.status.trim();
-    if(row.status&&!/^(closed|resolved|completed)$/i.test(row.status)){excluded++;continue;}
-    const validUrl=/^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:[/?#]|$)/i.test(row.url)&&!/[\s\\]/.test(row.url)&&link({url:row.url})!=='—';
-    if(!row.id||row.id.length>200||!row.assignee||row.assignee.length>150||!row.status||!validUrl||row.url.length>1500){invalid++;continue;}
-    if(known.has(row.id)){duplicate++;continue;}
-    known.add(row.id);eligible.push(row);
-   }
+   if(!/\.(csv|tsv|txt)$/i.test(file.name)||file.size>25e6||!file.size)throw Error('Choose a nonempty CSV or TSV file up to 25 MB.');
+   const {eligible,staff,excluded,unassigned,invalid,duplicate,total}=previewImport(parseCSV(await file.text()),db.conversations);
+   const coverage=[...staff].sort(([a],[b])=>a.localeCompare(b));
    $('#importSteps').innerHTML=workflowSteps(importSteps,eligible.length?3:2);
-   preview.innerHTML='<section class="card"><div class="sectionHead"><div><h2>Validation results</h2><p>'+esc(file.name)+' · '+(file.size/1024).toLocaleString(undefined,{maximumFractionDigits:1})+' KB</p></div></div><p>'+eligible.length+' eligible closed chats · '+excluded+' excluded by status · '+invalid+' invalid rows · '+duplicate+' known duplicates</p>'+table(['Session','Staff','Team','Status'],eligible.slice(0,10).map(r=>[esc(r.id),esc(r.assignee),esc(r.team),esc(r.status)]),'Correct invalid rows or select an export with eligible chats.')+(eligible.length?'<div class="finalActions"><small>'+(eligible.length>10?'Showing the first 10 eligible chats. ':'')+'The server checks for duplicates again during import.</small><button id="commit">Import '+eligible.length+' '+(eligible.length===1?'chat':'chats')+'</button></div>':'')+'</section>';
+   preview.innerHTML='<section class="card"><div class="sectionHead"><div><h2>Validation results</h2><p>'+esc(file.name)+' · '+(file.size/1024).toLocaleString(undefined,{maximumFractionDigits:1})+' KB</p></div></div><p>'+eligible.length+' eligible closed chats · '+excluded+' excluded by status · '+invalid+' invalid rows · '+duplicate+' known duplicates</p><p>'+total+' total rows · '+unassigned+' unassigned chats · '+staff.size+' staff covered by eligible chats</p>'+table(['Session','Staff','Team','Status'],eligible.slice(0,10).map(r=>[esc(r.id),esc(r.assignee),esc(r.team),esc(r.status)]),'Correct invalid rows or select an export with eligible chats.')+(staff.size?'<details><summary>Staff coverage ('+staff.size+')</summary>'+table(['Staff','Eligible chats'],coverage.map(([name,count])=>[esc(name),count]))+'</details>':'')+(eligible.length?'<div class="finalActions"><small>'+(eligible.length>10?'Showing the first 10 eligible chats. ':'')+'The server checks for duplicates again during import.</small><button id="commit">Import '+eligible.length+' '+(eligible.length===1?'chat':'chats')+'</button></div>':'')+'</section>';
    if(!eligible.length)return;
    let offset=0,added=0,skipped=duplicate;
    $('#commit').onclick=()=>run(async()=>{
@@ -1110,7 +1182,7 @@ function importPage(){
      $('#commit').textContent='Retry remaining chats';
      throw Error(added+' chats added in completed batches. '+e.message);
     }
-    const summary=added+' added · '+skipped+' duplicates skipped · '+excluded+' excluded · '+invalid+' invalid';
+    const summary=added+' added · '+skipped+' duplicates skipped · '+excluded+' excluded · '+invalid+' invalid'+(unassigned?' · '+unassigned+' unassigned':'');
     await updateAfterWrite(summary);
     if($('#preview')){
      const outcome=message;
