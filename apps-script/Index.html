@@ -241,12 +241,28 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--danger)}
 @media(prefers-reduced-motion:reduce){button,.linkButton,nav button{transition:none}}
 
 /* Split evaluation workspace */
-.workspace-split{display:grid;grid-template-columns:minmax(0,var(--qa,58fr)) 14px minmax(0,var(--chat,42fr));height:clamp(500px,calc(100dvh - 240px),820px);margin-top:12px}
+.workspace-split{display:grid;grid-template-columns:minmax(0,var(--qa,35fr)) 14px minmax(0,var(--chat,65fr));height:clamp(500px,calc(100dvh - 240px),820px);margin-top:12px}
 .workspace-pane{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px}
-.workspace-qa{padding:0 12px 12px;background:#f3f6fa}
+.workspace-qa{padding:0 9px 9px;background:#f3f6fa;container-type:inline-size}
+.workspace-staff{padding:8px 12px;margin:0 0 7px}
+.workspace-staff .eyeline{margin-bottom:4px;gap:5px}
+.workspace-staff .sectionHead{margin:0;align-items:center}
+.workspace-staff h2{font-size:1.1rem}
+.workspace-staff .detailList{margin-top:5px;padding-top:5px;gap:4px 10px}
+.workspace-staff .detailList dd{margin-top:0}
+.workspace-actions{gap:5px;flex-wrap:wrap}
+.workspace-staff button,.workspace-staff .linkButton,.workspace-controls button,.workspace-chat-header button,.workspace-chat-header summary{min-height:30px;padding:4px 8px;font-size:.82rem}
+.workspace-home:fullscreen{max-width:none;width:100%;overflow:auto;background:var(--bg,#f3f6fa);padding:10px 14px}
+.workspace-home:fullscreen .pageHeading{margin:0 0 7px}
+.workspace-qa .criteriaList{gap:7px}
+.workspace-qa .criterionCard{padding:8px 9px 6px}
+.workspace-qa .criterionCard p{margin:4px 0 5px}
+.workspace-qa .evidenceTools{min-height:26px}
+.workspace-qa .ratingChoice{padding:4px 6px;min-height:42px}
+@container (max-width:420px){.workspace-qa .ratingChoices{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .workspace-qa .reviewLayout{display:flex;flex-direction:column;gap:0}
 .workspace-qa .reviewLayout>div,.workspace-qa .reviewSummary{width:100%}
-.workspace-qa .reviewSummary{position:sticky;top:0;z-index:3;padding:8px 11px;margin-bottom:10px;border-radius:0 0 10px 10px;box-shadow:0 4px 10px #142a4022}
+.workspace-qa .reviewSummary{position:sticky;top:0;z-index:3;padding:5px 8px;margin-bottom:6px;border-radius:0 0 10px 10px;box-shadow:0 4px 10px #142a4022}
 .workspace-qa .reviewSummary h2{margin:0;font-size:1rem}
 .workspace-qa .reviewSummary .scoreReadout{background:none;padding:3px 6px;margin:0}
 .workspace-qa .reviewSummary .scoreReadout strong{font-size:1.35rem}
@@ -255,16 +271,16 @@ input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--danger)}
 .workspace-qa .reviewSummary details{max-height:32dvh;overflow:auto}
 .workspace-qa .reviewSummary summary{cursor:pointer;font-size:.83rem}
 .workspace-qa #progress{font-size:.82rem}
-.workspace-qa #draftStatus{margin:4px 0}
+.workspace-qa .summaryStatus,.workspace-qa #draftStatus{margin:3px 0}
+.workspace-qa .bar{margin:3px 0}
 .workspace-divider{position:relative;cursor:col-resize;touch-action:none}
 .workspace-divider:after{content:'';position:absolute;inset:0 4px;background:#9abeb9;border-radius:5px}
 .workspace-divider:hover:after,.workspace-divider:focus-visible:after{background:var(--accent)}
-.workspace-chat{background:white}
-.workspace-chat-header{position:sticky;top:0;z-index:1;padding:12px 15px;background:white;border-bottom:1px solid var(--line)}
-.workspace-chat-header h2,.workspace-chat-header p{margin:0}
-.workspace-chat{display:flex;flex-direction:column}
-.workspace-chat-header p{margin-top:5px}
-.workspace-chat-header button{margin-top:8px}
+.workspace-chat{display:flex;flex-direction:column;background:white}
+.workspace-chat-header{padding:5px 8px;background:white;border-bottom:1px solid var(--line)}
+.workspace-chat-header h2{margin:0;font-size:1rem}
+.workspace-chat-header summary{cursor:pointer;box-sizing:border-box}
+.workspace-chat-header p{margin:4px 0 0;font-size:.85rem}
 .workspace-chat iframe{display:block;flex:1;min-height:0;width:100%;border:0;background:white}
 .workspace-controls button[aria-pressed=true]{background:#e0f3ef;border-color:#7eb8a9;color:#075d51}
 .workspace-split:not([data-mode=split]){grid-template-columns:minmax(0,1fr)}
@@ -282,10 +298,19 @@ function embeddedConversation(c){
   return url.origin===ICX_ORIGIN&&!url.username&&!url.password&&(url.pathname!=='/'||url.search||url.hash)?url.href:'';
  }catch{return '';}
 }
+const workspaceModes=[['split','Split view'],['qa','Expand evaluation'],['chat','Expand conversation']];
 function mountEvaluationWorkspace(form,conversationUrl){
+ const preferenceKey='service-quality:v1.3:evaluation-layout:'+encodeURIComponent(db.user.id);
+ let preferences;
+ try{preferences=JSON.parse(localStorage.getItem(preferenceKey));}catch{/* Local preferences are optional. */}
+ let ratio=Number.isFinite(preferences?.ratio)?preferences.ratio:35;
  const workspace=document.createElement('div');
- workspace.className='workspace-split';workspace.dataset.mode='split';
- workspace.innerHTML='<section class="workspace-pane workspace-qa" tabindex="0" aria-label="QA evaluation"></section><div class="workspace-divider" role="separator" tabindex="0" aria-label="Resize evaluation and conversation" aria-orientation="vertical" aria-valuemin="35" aria-valuemax="70"></div><section class="workspace-pane workspace-chat" tabindex="0" aria-label="Conversation preview"><div class="workspace-chat-header"><h2>Original conversation</h2><p>If the conversation is unavailable or your ICX session expired, use Open original chat to sign in or check access, then reload the conversation.</p><button type="button" class="secondary">Reload conversation</button></div></section>';
+ workspace.className='workspace-split';
+ workspace.dataset.mode=workspaceModes.some(([mode])=>mode===preferences?.mode)?preferences.mode:'split';
+ function saveLayout(){
+  try{localStorage.setItem(preferenceKey,JSON.stringify({ratio,mode:workspace.dataset.mode}));}catch{/* Local preferences are optional. */}
+ }
+ workspace.innerHTML='<section class="workspace-pane workspace-qa" tabindex="0" aria-label="QA evaluation"></section><div class="workspace-divider" role="separator" tabindex="0" aria-label="Resize evaluation and conversation" aria-orientation="vertical" aria-valuemin="35" aria-valuemax="70"></div><section class="workspace-pane workspace-chat" tabindex="0" aria-label="Conversation preview"><div class="workspace-chat-header"><div class="row between workspace-actions"><h2>Original conversation</h2><div class="row workspace-actions"><button type="button" class="secondary">Reload conversation</button></div></div><details><summary>ICX help</summary><p>If the chat is unavailable, use Open original chat to check access or sign in to ICX. Then select Reload conversation.</p></details></div></section>';
  const [qa,divider,chat]=workspace.children;
  function loadConversation(){
   const frame=document.createElement('iframe');
@@ -300,12 +325,12 @@ function mountEvaluationWorkspace(form,conversationUrl){
  loadConversation();
  const controls=document.createElement('div');
  controls.className='workspace-controls row';controls.setAttribute('role','group');controls.setAttribute('aria-label','Evaluation workspace view');
- const modes=[['split','Split view'],['qa','Expand evaluation'],['chat','Expand conversation']];
- for(const [mode,label] of modes){
+ for(const [mode,label] of workspaceModes){
   const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;
-  button.setAttribute('aria-pressed',String(mode==='split'));
+  button.setAttribute('aria-pressed',String(mode===workspace.dataset.mode));
   button.onclick=()=>{
    workspace.dataset.mode=mode;
+   saveLayout();
    [...controls.children].forEach(control=>control.setAttribute('aria-pressed',String(control===button)));
   };
   controls.append(button);
@@ -320,7 +345,6 @@ function mountEvaluationWorkspace(form,conversationUrl){
  const label=document.createElement('summary');label.textContent='Score details and draft settings';
  details.append(label,...Array.from(summary.children).filter(child=>!['progress','readiness','draftStatus'].includes(child.id)&&child!==header&&!child.matches('.bar')));
  summary.append(details);
- let ratio=58;
  function resize(value){
   ratio=Math.min(70,Math.max(35,value));
   workspace.style.setProperty('--qa',ratio+'fr');workspace.style.setProperty('--chat',(100-ratio)+'fr');
@@ -330,7 +354,7 @@ function mountEvaluationWorkspace(form,conversationUrl){
  divider.onkeydown=event=>{
   const keys={ArrowLeft:ratio-3,ArrowRight:ratio+3,Home:35,End:70};
   if(!Object.hasOwn(keys,event.key))return;
-  event.preventDefault();resize(keys[event.key]);
+  event.preventDefault();resize(keys[event.key]);saveLayout();
  };
  divider.onpointerdown=event=>{if(event.button===0)divider.setPointerCapture(event.pointerId);};
  divider.onpointermove=event=>{
@@ -338,11 +362,16 @@ function mountEvaluationWorkspace(form,conversationUrl){
   const bounds=workspace.getBoundingClientRect();
   resize(Math.round(100*(event.clientX-bounds.left)/bounds.width));
  };
+ divider.onlostpointercapture=saveLayout;
  return qa;
 }
+document.addEventListener('fullscreenchange',()=>{
+ const control=$('#workspaceFullscreen');
+ if(control)control.textContent=document.fullscreenElement?'Exit full screen':'Full screen';
+});
 const ENDPOINT='https://script.google.com/macros/s/AKfycbwacxXI4iqZUqMteY2beRrttJX0drBewlAgxbS-ajUME76LVdEvobFl8mfI6AYh44TUYg/exec';
 let sessionToken='',db=null,view='Overview',message='',locked=false,reviewId='',openedReportId='',dirty=false,compact=false,mobileOpen=false;
-let readCurrentDraft=null,draftInMemory=null,draftFullySaved=false,restoring=false;
+let readCurrentDraft=null,draftInMemory=null,draftFullySaved=false,restoring=false,evaluationNav=null;
 let filters={};
 const names={Overview:'Overview',Queue:'Review queue',Import:'Import chats',Sampling:'Assign reviews',Reviews:'QA reports',Coaching:'Coaching',Settings:'Settings'};
 const descriptions={Overview:'Review coverage and service quality at a glance.',Queue:'Find assignments and continue evaluations.',Reviews:'Review scores, evidence and approval decisions.',Import:'Add closed conversations from an ICX export.',Sampling:'Create random or targeted review assignments.',Coaching:'Track actions and verify follow-up evidence.',Settings:'Manage access and the active scoring rubric.'};
@@ -461,7 +490,7 @@ function leaveReview(){
  return true;
 }
 function resetEvaluation(){
- dirty=false;draftFullySaved=false;readCurrentDraft=null;draftInMemory=null;reviewId='';
+ dirty=false;draftFullySaved=false;readCurrentDraft=null;draftInMemory=null;reviewId='';evaluationNav=null;
 }
 window.addEventListener('beforeunload',event=>{
  if(dirty&&!draftFullySaved){event.preventDefault();event.returnValue='';}
@@ -539,19 +568,31 @@ function refreshView(){
  });
 }
 function openView(tab,beforeRender){
+ const wasReview=Boolean(reviewId);
  if(locked||!leaveReview())return;
  if(beforeRender)beforeRender();
- view=tab;message='';mobileOpen=false;render();$('#pageTitle').focus();saveWorkspace();
+ view=tab;message='';if(!wasReview)mobileOpen=false;
+ render();$('#pageTitle').focus();saveWorkspace();
+}
+function syncNavigation(){
+ const shell=$('.shell'),isMobile=matchMedia('(max-width:850px)').matches;
+ const current=evaluationNav||{compact,mobileOpen};
+ shell.classList.toggle('compact',current.compact);
+ shell.classList.toggle('mobileOpen',current.mobileOpen);
+ $('#navToggle').setAttribute('aria-expanded',String(isMobile?current.mobileOpen:!current.compact));
 }
 function toggleNavigation(){
- const shell=$('.shell'),toggle=$('#navToggle');
  if(matchMedia('(max-width:850px)').matches){
-  mobileOpen=!mobileOpen;shell.classList.toggle('mobileOpen',mobileOpen);
-  if(mobileOpen)($('#sidebar [aria-current]')||$('#sidebar button'))?.focus();
-  else toggle.focus();
+  if(evaluationNav)evaluationNav.mobileOpen=!evaluationNav.mobileOpen;
+  else mobileOpen=!mobileOpen;
+  syncNavigation();
+  if(evaluationNav?.mobileOpen??mobileOpen)($('#sidebar [aria-current]')||$('#sidebar button'))?.focus();
+  else $('#navToggle').focus();
+  return;
  }
- else{compact=!compact;shell.classList.toggle('compact',compact);}
- toggle.setAttribute('aria-expanded',String(matchMedia('(max-width:850px)').matches?mobileOpen:!compact));
+ if(evaluationNav)evaluationNav.compact=!evaluationNav.compact;
+ else compact=!compact;
+ syncNavigation();
 }
 const navGroups=[
  ['Workspace',['Overview','Queue','Reviews']],
@@ -574,7 +615,7 @@ function render(){
  $('#app').innerHTML='<div class="shell'+(compact?' compact':'')+(mobileOpen?' mobileOpen':'')+'"><aside>'+brand+'<nav aria-label="Workspace" id="sidebar">'+nav+'</nav><div class="sidebarVersion"><span>Service Quality </span>V1.3</div></aside><button class="scrim" id="scrim" aria-label="Close navigation" tabindex="-1"></button><header><div class="row"><button class="secondary iconButton" id="navToggle" aria-controls="sidebar" aria-expanded="'+(matchMedia('(max-width:850px)').matches?mobileOpen:!compact)+'" aria-label="Toggle navigation">'+icon('menu')+'</button><div class="breadcrumb"><span class="areaCrumb">'+area+'</span><span class="crumbDivider" aria-hidden="true">/</span><strong id="crumbCurrent">'+names[view]+'</strong></div></div><div class="row"><div class="profile">'+avatar(db.user.name)+'<div><strong>'+esc(db.user.name)+'</strong><small>'+esc(roleLabel(db.user.role))+'</small></div></div><button class="secondary" id="logout">Sign out</button></div></header><main><div class="row between pageHeading"><div><h1 id="pageTitle" tabindex="-1">'+names[view]+'</h1><p>'+descriptions[view]+'</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="notice" class="notice" role="status" '+(!message?'hidden':'')+'>'+esc(message)+'</div><section id="content"></section>'+footer+'</main></div>';
  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>openView(b.dataset.tab));
  $('#navToggle').onclick=toggleNavigation;$('#scrim').onclick=toggleNavigation;
- $('.shell').onkeydown=e=>{if(e.key==='Escape'&&mobileOpen){toggleNavigation();$('#navToggle').focus();}};
+ $('.shell').onkeydown=e=>{if(e.key==='Escape'&&(evaluationNav?.mobileOpen??mobileOpen)){toggleNavigation();$('#navToggle').focus();}};
  $('#logout').onclick=signOut;
  $('#refresh').onclick=refreshView;
  ({Overview:overview,Queue:queue,Import:importPage,Sampling:sampling,Reviews:reports,Coaching:coaching,Settings:settings})[view]();
@@ -646,9 +687,12 @@ function recoverableFilters(source){
  }
  return result;
 }
+function canEditAssignment(q){
+ return q.reviewerId===db.user.id&&q.state==='Pending'&&!queueReviews.has(q.id);
+}
 function editableAssignment(id){
- if(!db||!id||queueReviews.has(id))return null;
- return db.queue.find(q=>q.id===id&&q.reviewerId===db.user.id&&q.state==='Pending')||null;
+ if(!db||!id)return null;
+ return db.queue.find(q=>q.id===id&&canEditAssignment(q))||null;
 }
 function assignmentStamp(q){
  const criteria=db.rubric.criteria.map(c=>[c.id,c.weight]);
@@ -683,6 +727,7 @@ function restoreScroll(scroll,dialogScroll){
  });
 }
 function restoreWorkspace(){
+ evaluationNav=null;
  const saved=storageRead(WORKSPACE_KEY),sameOwner=saved?.owner===db.user.id;
  const initial=sameOwner?saved:{};
  pruneDrafts();
@@ -840,6 +885,10 @@ function queue(){
  if(assignment)return reviewForm(assignment);
  if(reviewId)clearDraft(reviewId);
  resetEvaluation();
+ syncNavigation();
+ const main=$('main');
+ if(document.fullscreenElement===main)document.exitFullscreen().catch(()=>{});
+ main.classList.remove('workspace-home');
  $('#pageTitle').textContent=names.Queue;$('#pageTitle').nextElementSibling.hidden=false;$('#crumbCurrent').textContent=names.Queue;
  const f=filterState('queue');
  const tabs=queueStatuses.map(value=>'<button type="button" aria-pressed="false" data-queue-status="'+value+'">'+(value||'All')+' <span class="tabCount"></span></button>').join('');
@@ -860,7 +909,7 @@ function queue(){
   recordCount($('#queueResult'),rows.length,assignments.length,'assignments');
   pageTable($('#queueData'),f,[['Session ID',x=>x.q.conversationId],['Staff',x=>x.c.assignee],['Team',x=>x.c.team],['Reviewer',x=>userName(x.q.reviewerId)],['Sample',x=>x.q.sampleType],['Status',x=>x.state],['Assigned',x=>x.q.createdAt]],rows,({q,c,r,state})=>[
    esc(q.conversationId),esc(c.assignee),esc(c.team||'—'),esc(userName(q.reviewerId)),status(q.sampleType),status(state),esc(date(q.createdAt)), '<div class="actions">'+link(c)+' '+(r?button('View review','report',r.id):q.state==='Pending'&&q.reviewerId===db.user.id?button('Start review','review',q.id).replace('class="secondary"','class="primaryAction"'):'')+'</div>'],manager()?'Assign chats or adjust your filters.':'No matching assignments. Try changing the filters.',draw);
-  bind('review',id=>{reviewId=id;queue();$('#reviewTitle').focus();});bind('report',report);
+  bind('review',openAssignedReview);bind('report',report);
  }
  const refreshFilters=connectFilters(f,draw);
  document.querySelectorAll('[data-queue-status]').forEach(el=>el.onclick=()=>{f.status=el.dataset.queueStatus;f.page=0;refreshFilters();});
@@ -1024,12 +1073,22 @@ function criterionCard(c,i){
  '<div class="evidenceInput" id="evidence'+i+'" hidden><label for="e'+i+'">Redacted evidence or reason</label><input id="e'+i+'" maxlength="1000" aria-describedby="criterionMessage'+i+'" placeholder="Timestamp and redacted observation"></div>'+
  '<span class="criterionMessage" id="criterionMessage'+i+'" hidden></span></fieldset>';
 }
+function openAssignedReview(id){
+ if(locked||!editableAssignment(id))return;
+ const nav=evaluationNav;
+ resetEvaluation();
+ evaluationNav=nav;
+ reviewId=id;queue();$('#reviewTitle').focus();saveWorkspace();
+}
 function reviewForm(q){
+ evaluationNav??={compact:true,mobileOpen:false};
+ syncNavigation();
+ const main=$('main');main.classList.add('workspace-home');
  $('#pageTitle').textContent='Evaluate conversation';$('#pageTitle').nextElementSibling.hidden=true;$('#crumbCurrent').textContent='Evaluation';
  const id=q.id,c=convo(q.conversationId),rub=db.rubric;
  const conversationUrl=embeddedConversation(c);
  const summary='<section class="card reviewSummary" aria-label="Evaluation summary"><h2>Evaluation summary</h2><div class="scoreReadout"><small id="scoreLabel">Provisional QA score</small><strong id="score">—</strong><small id="points">0 points earned · 0 applicable</small></div><span id="progress" role="status"></span><div class="bar" aria-hidden="true"><span id="ratedBar"></span></div><div class="summaryCounts" id="ratingCounts"></div><p id="evidenceOutstanding" class="summaryStatus"></p><p id="criticalSummary" class="summaryStatus"></p><p id="readiness" class="summaryStatus" role="status"></p><label class="draftConsent"><input id="draftConsent" type="checkbox" aria-describedby="draftPrivacy"> Save redacted notes in this tab</label><small id="draftPrivacy">Keep transcripts, personal information and credentials out of notes.</small><p id="draftStatus" class="summaryStatus" role="status"></p><div id="criteriaLinks" class="summaryLinks" aria-label="Jump to incomplete criteria"></div><button type="submit">Submit evaluation</button></section>';
- $('#content').innerHTML='<div class="card chatHeader"><div class="row between eyeline"><button class="secondary" id="back">← Back to queue</button>'+link(c)+'</div><div class="sectionHead"><h2 id="reviewTitle" tabindex="-1">'+esc(c.assignee||'Assigned chat')+'</h2>'+status(q.sampleType)+'</div>'+metaList([
+ $('#content').innerHTML='<div class="card chatHeader workspace-staff"><div class="row between eyeline workspace-actions"><div class="row workspace-actions" role="group" aria-label="Review navigation"><button type="button" class="secondary" id="back">← Back to queue</button><button type="button" class="secondary" id="previousReview">Previous review</button><button type="button" class="secondary" id="nextReview">Next review</button></div><div class="row workspace-actions"><button type="button" class="secondary" id="workspaceFullscreen">Full screen</button>'+link(c)+'</div></div><div class="sectionHead"><h2 id="reviewTitle" tabindex="-1">'+esc(c.assignee||'Assigned chat')+'</h2>'+status(q.sampleType)+'</div>'+metaList([
   ['Team',c.team||'Unspecified'],['Session ID',c.id??q.conversationId],['Reviewer',userName(q.reviewerId)],
   importTimestamp('Chat started',c.createdAt),importTimestamp('Assigned',c.assignedAt),
   importTimestamp('Closed',c.closedAt),[firstResponseLabel(c.firstResponse),c.firstResponse]
@@ -1043,7 +1102,31 @@ function reviewForm(q){
  }));
  let showValidation=false;
  readCurrentDraft=readDraft;
- $('#back').onclick=()=>{if(leaveReview()){queue();saveWorkspace();}};
+ $('#back').onclick=()=>{if(!locked&&leaveReview()){queue();$('#pageTitle').focus();saveWorkspace();}};
+ const fullscreen=$('#workspaceFullscreen');
+ fullscreen.disabled=!document.fullscreenEnabled||typeof main.requestFullscreen!=='function';
+ if(fullscreen.disabled)fullscreen.title='Full screen is unavailable in this browser view';
+ if(document.fullscreenElement===main)fullscreen.textContent='Exit full screen';
+ fullscreen.onclick=async()=>{
+  try{
+   if(document.fullscreenElement===main)await document.exitFullscreen();
+   else await main.requestFullscreen();
+  }catch{notice('Full screen is unavailable in this browser view.',true);}
+ };
+ const eligible=db.queue.filter(canEditAssignment);
+ const current=eligible.findIndex(assignment=>assignment.id===id);
+ for(const [selector,neighbor] of [['#previousReview',eligible[current-1]],['#nextReview',eligible[current+1]]]){
+  const button=$(selector);
+  button.disabled=!neighbor;
+  button.onclick=()=>{
+   if(locked||!neighbor||!editableAssignment(neighbor.id))return;
+   if(dirty){
+    persistDraft();
+    if(!draftFullySaved&&!confirm('Some unsaved draft content cannot be restored. Leave this review anyway?'))return;
+   }
+   openAssignedReview(neighbor.id);
+  };
+ }
  function read(){
   const ratings=fields.map(({criterion,input},i)=>({id:criterion.id,value:form.querySelector('[name=r'+i+']:checked')?.value,evidence:input.value}));
   return {queueId:id,version:rub.version,ratings,critical:$('#critical').checked,criticalEvidence:$('#criticalEvidence').value,concern:$('#concern').value,outcome:$('#outcome').value,feedback:$('#feedback').value,positive:$('#positive').value,improvement:$('#improvement').value};
@@ -1164,7 +1247,10 @@ function reviewForm(q){
    else if(state.firstMissing)$('#'+state.firstMissing[1]).focus();
    return;
   }
-  if(!confirm('Submit this evaluation for approval?'))return;
+  if(reviewId!==id||editableAssignment(id)?.conversationId!==q.conversationId){
+   notice('This assignment is no longer active. Return to the review queue and reopen it.',true);return;
+  }
+  if(!confirm('Submit the evaluation for session '+q.conversationId+'? Confirm this matches the conversation you reviewed.'))return;
   run(async()=>{
    const r=await raw('review',state.data);
    clearDraft(id);resetEvaluation();q.state='Submitted';
