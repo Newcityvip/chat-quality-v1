@@ -130,15 +130,21 @@ function rpc(req) {
   if(!req || typeof req!=='object') throw Error('Invalid request');
   lock=LockService.getScriptLock();lock.waitLock(20000);
   requestRows=new Map();
-  const u=auth_(req.username,req.key), d=req.data||{}, a=req.action;
+  const d=req.data||{},a=req.action,usesSession=Object.prototype.hasOwnProperty.call(req,'sessionToken');
   if(typeof d!=='object'||Array.isArray(d))throw Error('Invalid request');
+  if(a==='login'&&(usesSession||!USERNAME.test(username_(req.username))))throw Error(INVALID_CREDENTIALS);
+  if(a==='logout'&&!usesSession)throw sessionError_();
+  const u=usesSession?sessionAuth_(req.sessionToken,a!=='logout'):auth_(req.username,req.key);
+  const legacy=!usesSession&&req.username===undefined;
   let result;
   switch(a){
+   case 'login':{const workspace=load_(u);result={sessionToken:issueSession_(u),workspace};break;}
+   case 'logout':PropertiesService.getScriptProperties().deleteProperty(SESSION_PREFIX+hash_(req.sessionToken));result={};break;
    case 'load':result=load_(u);break;
    case 'exportReviews':role_(u,'admin','manager');result=exportReviews_(u,d);break;
    case 'import':role_(u,'admin','manager');result=import_(u,d);break;
-   case 'addUser':role_(u,'admin');result=addUser_(u,d,req.username===undefined);break;
-   case 'userAccess':role_(u,'admin');result=userAccess_(u,d,req.username===undefined);break;
+   case 'addUser':role_(u,'admin');result=addUser_(u,d,legacy);break;
+   case 'userAccess':role_(u,'admin');result=userAccess_(u,d,legacy);break;
    case 'sample':role_(u,'admin','manager');result=sample_(u,d);break;
    case 'review':role_(u,'admin','manager','reviewer');result=review_(u,d);break;
    case 'approve':role_(u,'admin','manager');result=approve_(u,d);break;
@@ -151,7 +157,7 @@ function rpc(req) {
  }catch(e){
   // Commit any recorded progress while the lock is still held so a retry can reconcile it.
   if(lock?.hasLock()){try{SpreadsheetApp.flush();}catch{/* Return the original failure. */}}
-  return {ok:false,error:redactKeys_(e.message||e)};
+  return {ok:false,error:redactKeys_(e.message||e),...(e.code==='AUTH_REQUIRED'?{code:e.code}:{})};
  }finally{requestRows=undefined;if(lock&&lock.hasLock())lock.releaseLock();}
 }
 function db_(){const id=PropertiesService.getScriptProperties().getProperty('DB_ID');if(!id)throw Error('Setup required');return SpreadsheetApp.openById(id);}
@@ -194,6 +200,60 @@ function auth_(name,key){
  if(matches.length!==1||matches[0].active!=='yes'||matches[0].keyHash!==hash)throw Error(INVALID_CREDENTIALS);
  return matches[0];
 }
+const SESSION_PREFIX='SQ_SESSION_';
+const SESSION_IDLE_MS=8*60*60*1000;
+const SESSION_LIFETIME_MS=24*60*60*1000;
+const SESSION_ROLES=['admin','manager','reviewer'];
+
+function sessionError_(){
+ const error=Error('Your session expired or is no longer valid. Please sign in again.');
+ error.code='AUTH_REQUIRED';
+ return error;
+}
+function sessionRecord_(value){
+ try{return JSON.parse(value);}catch{return null;}
+}
+function sessionExpired_(session,now){
+ return !session||!Number.isFinite(session.issuedAt)||!Number.isFinite(session.lastSeen)||
+  now-session.issuedAt>=SESSION_LIFETIME_MS||now-session.lastSeen>=SESSION_IDLE_MS;
+}
+function visitSessions_(properties,callback){
+ for(const [name,value] of Object.entries(properties.getProperties())){
+  if(name.startsWith(SESSION_PREFIX))callback(name,sessionRecord_(value));
+ }
+}
+function issueSession_(u){
+ if(!SESSION_ROLES.includes(u.role))throw Error(INVALID_CREDENTIALS);
+ const properties=PropertiesService.getScriptProperties(),now=Date.now();
+ // Remove expired records at issuance. Script properties survive web app version updates.
+ visitSessions_(properties,(name,record)=>{if(sessionExpired_(record,now))properties.deleteProperty(name);});
+ const token=key_(),name=SESSION_PREFIX+hash_(token);
+ properties.setProperty(name,JSON.stringify({userId:u.id,keyVersion:hash_(u.keyHash),issuedAt:now,lastSeen:now}));
+ return token;
+}
+function sessionAuth_(token,touch=true){
+ if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))throw sessionError_();
+ const properties=PropertiesService.getScriptProperties(),name=SESSION_PREFIX+hash_(token),now=Date.now();
+ const session=sessionRecord_(properties.getProperty(name));
+ if(sessionExpired_(session,now)){
+  if(session)properties.deleteProperty(name);
+  throw sessionError_();
+ }
+ const user=rows_('Users').find(account=>account.id===session.userId);
+ if(!user||user.active!=='yes'||!SESSION_ROLES.includes(user.role)||hash_(String(user.keyHash))!==session.keyVersion){
+  properties.deleteProperty(name);
+  throw sessionError_();
+ }
+ if(touch){
+  session.lastSeen=now;
+  properties.setProperty(name,JSON.stringify(session));
+ }
+ return user;
+}
+function revokeSessions_(userId){
+ const properties=PropertiesService.getScriptProperties();
+ visitSessions_(properties,(name,record)=>{if(record?.userId===userId)properties.deleteProperty(name);});
+}
 function role_(u,...r){if(!r.includes(u.role))throw Error('Permission denied');}
 function audit_(u,a,t,d=''){append_('Audit',{at:now_(),actor:u.id,action:a,target:t,detail:txt_(redactKeys_(d),2000)});}
 function publicUser_(u){return {id:u.id,name:u.name,username:u.username||'',role:u.role,active:u.active};}
@@ -232,11 +292,13 @@ function userAccess_(u,d,legacy=false){
  }
  if(target.id===u.id)throw Error('Cannot change your own active access here');
  if(d.mode==='disable'||d.mode==='enable'){
+  if(d.mode==='disable')revokeSessions_(target.id);
   patch_('Users',target.id,{active:d.mode==='enable'?'yes':'no'});
   audit_(u,d.mode==='enable'?'USER_ENABLED':'USER_DISABLED',target.id);
   return {};
  }
  if(d.mode==='rotate'){
+  revokeSessions_(target.id);
   const key=key_();
   const changes={keyHash:hash_(key)};
   if(legacy)changes.active='yes'; // Preserve the V1 Rotate / enable operation during the transition.
