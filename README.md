@@ -1,4 +1,4 @@
-# Service Quality V1.2.1
+# Service Quality V1.2.2
 
 Service Quality is a human-led Quality Assurance & Coaching workspace for small support teams. GitHub Pages hosts the interface, Google Apps Script authenticates requests and owns the workflow, and a private Google Sheet stores records. The Apps Script-hosted interface uses the same UI through its native bridge.
 
@@ -11,11 +11,21 @@ Administrators issue usernames and newly generated keys privately. Copy a newly 
 ## Daily workflow
 
 1. Export ICX metadata as UTF-8 CSV or TSV, including Session ID, Conversation URL, Assignee and Conversation Status. Include Team and Created at for reporting and follow-up. Omit customer identifiers, contact fields and transcripts. Check tags and other metadata for personal information. Keep session IDs stable and globally unique. Use links from your authorized ICX workspace.
-2. Drop the file into **Import chats** and check excluded statuses, invalid rows and duplicates. Imports send up to 500 rows per request and the server checks duplicates while writing. Completed batches remain committed if a later batch fails.
+2. Drop the file into **Import chats**. Check the total, eligible chats, unassigned chats, status exclusions, duplicates, invalid rows, and eligible chat counts by staff. Imports accept files up to 25 MB and send up to 500 chats per request. The server checks duplicates again while writing. Completed batches remain committed if a later batch fails.
 3. In **Assign reviews**, pick an active reviewer, narrow the eligible pool and confirm random or targeted assignments. Random sampling draws across staff buckets. Reviewers open the original chat from their queue.
 4. Evaluate manually. The default rubric has nine criteria and totals 100 points. Pass earns full weight, Partial earns half and Fail earns zero. N/A removes that weight from the denominator. Partial, Fail and N/A need evidence or a reason. Critical failures require separate evidence. Record redacted excerpts or timestamps. Recognize effective Bangla or Banglish communication and assess the agent’s actions in context.
 5. Submit for approval. A manager can decide another person’s review. An administrator can also decide their own under the existing pilot rule. Returning a review keeps the original decision and places a new pending assignment in the queue. Approved random reviews feed routine QA metrics. Approved targeted reviews have a separate average. A dash indicates a missing score. The dashboard filters by chat import date and QA Reports filters by submission date.
 6. Assign coaching from an approved review. **Due soon** covers today through seven days ahead in Asia/Colombo. Closing requires a human-entered outcome and a later approved review for the same staff member. The conversation must have started after coaching was assigned. The imported start time needs a timezone or UTC offset, for example `2026-12-07T15:00:00+05:30`. Keep coaching open and obtain an eligible follow-up if the source timestamp cannot establish chronology.
+
+## V1.2.2 ICX export compatibility
+
+Upload the original UTF-8 ICX export or use the existing [CSV template](docs/example-import.csv). Native ICX requires `session_id`, `conversation_link`, `assignee_name`, and `conversation_status`. The importer also maps `workspace_name`, `bot_name`, `team_name`, `tag_names`, `created_at`, `assigned_at`, `first_response_time`, `closed_at`, and supported close and CSAT fields. Only allowlisted columns are sent to Apps Script. Keep personal information out of supported metadata fields as well.
+
+Preview categories are mutually exclusive. Unassigned records and records outside Closed, Resolved, and Completed are skipped. Duplicate counts include previously imported IDs and repeats within the file. Staff coverage counts unique eligible chats by assignee.
+
+Time values are kept as exported. Calendar timestamps and durations with explicit units are identified separately. Bare numbers and clock-only values are shown as supplied because the export may provide neither a unit nor a timezone. For coaching follow-ups, the existing requirement for a verifiable start timestamp with an offset still applies.
+
+For an existing V1.2.1 deployment, the V1.2.2 importer is a frontend-only update. Publish the approved GitHub Pages revision, or update the deployed **Index** HTML to match when using the Apps Script-hosted frontend.
 
 ## V1.2.1 session recovery
 
