@@ -234,6 +234,28 @@ test('report filtering and export keep random averages separate from targeted sc
  await page.getByRole('button',{name:'Export filtered CSV'}).click();
  assert.equal((await download).suggestedFilename(),'service-quality-reviews.csv');
 });
+test('dashboard and QA Reports place automatic approvals in the approved count and filter',async t=>{
+ const data=fixture(),[approved,critical]=data.reviews;
+ approved.approvedBy='System – Auto Approved';
+ Object.assign(critical,{score:100,state:'Submitted',approvedAt:''});
+ const {page}=await setup(t,{data});
+ await signIn(page);
+ assert.equal(await page.getByRole('button',{name:/Awaiting approval/}).locator('.metric').innerText(),'1');
+ await page.getByRole('button',{name:'QA reports'}).click();
+ for(const label of ['Approved evaluations','Awaiting approval']){
+  assert.equal(await page.locator('.statusPanels .kpi').filter({hasText:label}).locator('.metric').innerText(),'1');
+ }
+ await page.getByLabel('Status',{exact:true}).selectOption('Submitted');
+ assert.equal(await page.locator('#reportData tbody tr').count(),1);
+ await page.locator('#reportData').getByRole('cell',{name:'TARGET',exact:true}).waitFor();
+ await page.getByLabel('Status',{exact:true}).selectOption('Approved');
+ assert.equal(await page.locator('#reportData tbody tr').count(),1);
+ await page.locator('#reportData').getByRole('cell',{name:'RANDOM',exact:true}).waitFor();
+ await page.getByRole('button',{name:'View review'}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByText(/System – Auto Approved/).waitFor();
+ assert.equal(await dialog.getByRole('button',{name:'Approve',exact:true}).count(),0);
+});
 test('reviewer sees assigned work and role-appropriate actions',async t=>{
  const {page,errors}=await setup(t,{u:reviewer});
  await signIn(page,'reviewer');

@@ -21,6 +21,67 @@ function app(){
  return {admin,ok,fail,ctx,store,props,invoke,log,names,htmlCalls,setActiveSheet:value=>{activeSheet=value;},advance:milliseconds=>{clock+=milliseconds;}};
 }
 const chat=(id,assignee='Agent A')=>({id,assignee,status:'Closed',team:'Support',createdAt:'2026-12-07T08:00:00Z',url:'https://example.test/chat/'+id});
+test('new Excellent reviews auto-approve without a critical failure and preserve older records',()=>{
+ const {admin,ok,fail,ctx,store}=app();
+ const reviewer=ok(admin,'addUser',{name:'Approval QA',role:'reviewer'}).key;
+ const reviewerId=ok(reviewer,'load').user.id;
+ const version=ok(admin,'rubric',{criteria:[{id:'a',name:'A',weight:60},{id:'b',name:'B',weight:20},{id:'c',name:'C',weight:20}]}).version;
+ ok(admin,'import',{rows:['excellent','critical','good','needs','coaching'].map(id=>chat(id))});
+ ok(admin,'sample',{reviewerId,type:'Random',count:5});
+ ctx.append_('Reviews',{id:'legacy-submitted',score:100,state:'Submitted'});
+ ctx.append_('Reviews',{id:'legacy-approved',score:100,state:'Approved',approvedAt:'2026-01-01T00:00:00Z',approvedBy:'previous-admin'});
+ const existing=store.get('Reviews').cells.slice(1,3).map(row=>row.slice());
+ const queue=ok(reviewer,'load').queue;
+ const submit=(id,a,b,critical=false)=>({
+  queueId:queue.find(q=>q.conversationId===id).id,version,critical,criticalEvidence:'Policy exception',
+  ratings:[{id:'a',value:a,evidence:'Checked'},{id:'b',value:b,evidence:'Checked'},{id:'c',value:'pass'}],
+  concern:'General',outcome:'Resolved',feedback:'Evidence verified'
+ });
+ const payload=submit('excellent','pass','partial');
+ fail(admin,'review',payload);
+ const approved=ok(reviewer,'review',payload);
+ assert.equal(approved.score,90);
+ assert.equal(approved.state,'Approved');
+ fail(reviewer,'review',payload);
+ const pending=[
+  ok(reviewer,'review',submit('critical','pass','pass',true)),
+  ok(reviewer,'review',{...submit('good','pass','fail'),state:'Approved',score:100}),
+  ok(reviewer,'review',submit('needs','partial','pass')),
+  ok(reviewer,'review',submit('coaching','partial','fail'))
+ ];
+ assert.deepEqual(pending.map(r=>r.score),[100,80,70,50]);
+ const {reviews,audit}=ok(admin,'load');
+ const record=reviews.find(r=>r.id===approved.id);
+ assert.equal(record.approvedAt,record.createdAt);
+ assert.equal(record.approvedBy,'System – Auto Approved');
+ assert.deepEqual(audit.filter(a=>a.target===record.id&&a.action==='REVIEW_APPROVED').map(a=>a.actor),[record.approvedBy]);
+ for(const {id,state} of pending){
+  assert.equal(state,'Submitted');
+  const row=reviews.find(r=>r.id===id);
+  assert.equal(row.approvedAt,'');
+  assert.equal(row.approvedBy,'');
+ }
+ assert.deepEqual(store.get('Reviews').cells.slice(1,3),existing);
+ assert.equal(ok(reviewer,'load').reviews.find(r=>r.id===record.id).state,'Approved');
+ assert.match(ok(admin,'exportReviews',{ids:[record.id]}).csv,/"Approved","[^"]+","[^"]+"/);
+ assert.match(ok(admin,'exportReviews',{ids:[pending[0].id]}).csv,/"Submitted","[^"]+",""/);
+ const decision={approve:true,note:'Evidence verified'};
+ fail(admin,'approve',{...decision,id:approved.id});
+ fail(reviewer,'approve',{...decision,id:pending[0].id});
+ ok(admin,'approve',{...decision,id:pending[0].id});
+});
+test('Apps Script score classification matches both frontends',()=>{
+ const {ctx}=app();
+ const backendBand=vm.runInContext('scoreBand_',ctx);
+ for(const path of ['index.html','apps-script/Index.html']){
+  const definition=fs.readFileSync(path,'utf8').match(/^const band=.*;$/m)[0];
+  const band=vm.runInNewContext(definition+'band');
+  for(let tenths=0;tenths<=1000;tenths++){
+   const score=tenths/10;
+   assert.equal(backendBand(score),band(score),path+' at '+score);
+  }
+ }
+});
 test('end-to-end import, sample, review, approval, coaching and permissions',()=>{
  const {admin,ok,fail,advance}=app();fail('x','load');const a=ok(admin,'load');assert.equal(a.users.length,1);assert.equal(a.users[0].keyHash,undefined);
  const r1=ok(admin,'addUser',{name:'Reviewer One',role:'reviewer'}).key,r2=ok(admin,'addUser',{name:'Reviewer Two',role:'reviewer'}).key;
@@ -40,7 +101,7 @@ test('end-to-end import, sample, review, approval, coaching and permissions',()=
  const f=ok(admin,'sample',{reviewerId:uid,type:'Targeted',count:1,ids:['s2']});assert.equal(f.assigned,1);
  const next=ok(r1,'load').queue.find(q=>q.state==='Pending');
  const rr=ok(r1,'review',{...payload,queueId:next.id,ratings:ratings.map(x=>({...x,value:'pass'}))});
- ok(admin,'approve',{id:rr.id,approve:true,note:'Follow-up verified'});
+ assert.equal(rr.state,'Approved');
  ok(admin,'closeCoach',{id:c.id,followupReviewId:rr.id,result:'Improved active listening'});assert.equal(ok(admin,'load').coaching[0].state,'Closed');
  const final=ok(admin,'load');assert.equal(final.reviews.filter(r=>r.state==='Approved').length,2);
  assert.equal(final.reviews[0].critical,'yes');assert.equal(final.reviews[0].positive,'ভালো সেবা');
@@ -55,7 +116,7 @@ test('rubric validation, versioning, balanced sample, returned review requeue',(
  ok(admin,'import',{rows:[chat('1','A'),chat('2','A'),chat('3','B')]});
  ok(admin,'sample',{reviewerId:uid,type:'Random',count:2});
  const q=ok(r,'load');assert.equal(new Set(q.conversations.map(c=>c.assignee)).size,2);
- const input={queueId:q.queue[0].id,version:v,ratings:criteria.map(c=>({id:c.id,value:'pass'})),concern:'General',outcome:'Resolved',feedback:'Good'};
+ const input={queueId:q.queue[0].id,version:v,ratings:criteria.map(c=>({id:c.id,value:'pass'})),concern:'General',outcome:'Resolved',feedback:'Good',critical:true,criticalEvidence:'Policy exception'};
  fail(r,'review',{...input,version:'V1'});const x=ok(r,'review',input);assert.equal(x.score,100);
  ok(admin,'approve',{id:x.id,approve:false,note:'More evidence needed'});
  const pending=ok(r,'load').queue.filter(q=>q.state==='Pending');assert.equal(pending.length,2);
@@ -92,7 +153,7 @@ test('populated V1 schema migrates additively and repeatably; compatibility flag
  ok(admin,'addUser',{name:'HOSSAIN!',username:'initial-collision',role:'reviewer'});
  ok(admin,'import',{rows:[chat('legacy')]});
  ok(admin,'sample',{type:'Random',count:1,reviewerId:account.id});
- const snapshot=ok(hossain,'load'), review=ok(hossain,'review',{queueId:snapshot.queue[0].id,version:'V1',ratings:snapshot.rubric.criteria.map(c=>({id:c.id,value:'pass'})),concern:'General',outcome:'Resolved',feedback:'সঠিক'});
+ const snapshot=ok(hossain,'load'), review=ok(hossain,'review',{queueId:snapshot.queue[0].id,version:'V1',ratings:snapshot.rubric.criteria.map(c=>({id:c.id,value:'pass'})),concern:'General',outcome:'Resolved',feedback:'সঠিক',critical:true,criticalEvidence:'Policy exception'});
  ok(admin,'approve',{id:review.id,approve:true,note:'Verified'});
  ok(admin,'coach',{reviewId:review.id,issue:'Clarity',action:'Rehearse',due:'2026-12-15'});
  const widths={Users:5,Reviews:20,Coaching:12};
@@ -141,7 +202,6 @@ test('results stay partitioned and CSV export uses server permissions and litera
  for(const row of db.queue){
   const result=ok(reviewer,'review',{queueId:row.id,version:'V1',ratings:db.rubric.criteria.map(c=>({id:c.id,value:row.sampleType==='Random'?'pass':'fail',evidence:'Redacted evidence'})),concern:'Support',outcome:'Resolved',feedback:'Private coaching note'});ids[row.sampleType]=result.id;
  }
- ok(admin,'approve',{id:ids.Random,approve:true,note:'Reviewed'});
  const data=ok(admin,'load');
  assert.deepEqual(data.reviews.filter(r=>r.state==='Approved'&&r.sampleType==='Random').map(r=>r.score),[100]);
  assert.deepEqual(data.reviews.filter(r=>r.state==='Approved'&&r.sampleType==='Targeted'),[]);
@@ -163,7 +223,7 @@ test('coaching follow-up rejects chats predating the action and ambiguous timest
   ok(admin,'sample',{reviewerId:user.id,type:'Targeted',ids:[id],count:1});
   const db=ok(admin,'load');
   const review=ok(admin,'review',{queueId:db.queue.find(q=>q.state==='Pending').id,version:'V1',ratings:db.rubric.criteria.map(c=>({id:c.id,value:'pass'})),concern:'Support',outcome:'Resolved',feedback:'Outcome'});
-  ok(admin,'approve',{id:review.id,approve:true,note:'Verified'});
+  assert.equal(review.state,'Approved');
   return review.id;
  }
  const first=approveChat('original');
@@ -185,7 +245,7 @@ test('locked retries repair interrupted queue updates without duplicate reviews 
  const data={reviewerId:ok(reviewer,'load').user.id,type:'Random',count:1};
  ok(admin,'import',{rows:[chat('retry')]});ok(admin,'sample',data);
  const workspace=ok(reviewer,'load'),q=workspace.queue[0];
- const payload={queueId:q.id,version:'V1',ratings:workspace.rubric.criteria.map(c=>({id:c.id,value:'pass'})),concern:'General',outcome:'Resolved',feedback:'Evidence checked'};
+ const payload={queueId:q.id,version:'V1',ratings:workspace.rubric.criteria.map(c=>({id:c.id,value:'pass'})),concern:'General',outcome:'Resolved',feedback:'Evidence checked',critical:true,criticalEvidence:'Policy exception'};
  const queue=store.get('Queue'),range=queue.getRange.bind(queue);
  function failNextQueueWrite(){
   queue.getRange=(...args)=>{
@@ -211,6 +271,16 @@ test('locked retries repair interrupted queue updates without duplicate reviews 
  assert.equal(final.reviews.length,1);
  assert.equal(final.reviews[0].state,'Returned');
  assert.equal(countPending(final.queue),1);
+ const next=final.queue.find(row=>row.state==='Pending');
+ const resubmit=()=>invoke({username:'retry-reviewer',key:reviewer,action:'review',data:{...payload,queueId:next.id,critical:false}});
+ failNextQueueWrite();
+ assert.equal(resubmit().error,'Simulated interruption');
+ assert.equal(resubmit().error,'Already reviewed');
+ const recovered=ok(admin,'load'),automatic=recovered.reviews.find(row=>row.queueId===next.id);
+ assert.equal(recovered.reviews.length,2);
+ assert.equal(automatic.state,'Approved');
+ assert.deepEqual(recovered.audit.filter(row=>row.target===automatic.id).map(row=>row.action),['REVIEW_APPROVED','REVIEW_SUBMITTED']);
+ assert.equal(countPending(recovered.queue),0);
  function countPending(rows){return rows.filter(row=>row.state==='Pending').length;}
 });
 test('public RPC ignores claimed roles and cannot invoke editor migration',()=>{
