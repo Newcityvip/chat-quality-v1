@@ -342,14 +342,24 @@ function shuffle_(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.rando
 function currentRubric_(){const r=rows_('Rubric').slice(-1)[0];return {version:r.version,criteria:JSON.parse(r.criteria)};}
 function rubric_(u,d){if(!Array.isArray(d.criteria)||d.criteria.length<2||d.criteria.length>20)throw Error('2–20 criteria required');const ids=new Set();const c=d.criteria.map(x=>{const id=needed_(x.id,'Criterion ID',60),name=needed_(x.name,'Criterion name',150),weight=Number(x.weight);if(ids.has(id)||!Number.isInteger(weight)||weight<1||weight>100)throw Error('Invalid criterion');ids.add(id);return {id,name,weight};});if(c.reduce((s,x)=>s+x.weight,0)!==100)throw Error('Weights must total 100');const version='V-'+id_().slice(0,8);append_('Rubric',{version,criteria:JSON.stringify(c),createdAt:now_()});audit_(u,'RUBRIC_UPDATED',version);return {version};}
 function calculate_(criteria,ratings){let earned=0,app=0;const validated=criteria.map(c=>{const r=ratings.find(x=>x.id===c.id);if(!r||!['pass','partial','fail','na'].includes(r.value))throw Error('Rate '+c.name);const evidence=txt_(r.evidence,1000);if(r.value!=='pass'&&!evidence)throw Error('Evidence/reason required: '+c.name);if(r.value!=='na'){app+=c.weight;earned+=c.weight*(r.value==='pass'?1:r.value==='partial'?.5:0);}return {...c,value:r.value,evidence};});if(!app)throw Error('At least one applicable criterion required');return {score:Math.round(earned/app*1000)/10,ratings:validated};}
+// Keep this classification in sync with band() in the two hosted frontends.
+const scoreBand_=n=>n>=90?'Excellent':n>=80?'Good':n>=70?'Needs Improvement':'Coaching Recommended';
+const AUTO_APPROVER='System – Auto Approved';
+function recordSubmissionAudit_(u,review,retry=false){
+ const audit=retry?rows_('Audit').filter(a=>a.target===review.id):[];
+ if(!audit.some(a=>a.action==='REVIEW_SUBMITTED'))audit_(u,'REVIEW_SUBMITTED',review.id);
+ if(review.approvedBy===AUTO_APPROVER&&!audit.some(a=>a.action==='REVIEW_APPROVED')){
+  audit_({id:AUTO_APPROVER},'REVIEW_APPROVED',review.id,AUTO_APPROVER);
+ }
+}
 function review_(u,d){
  const q=find_('Queue',d.queueId);
  if(q.reviewerId!==u.id)throw Error('Only assigned reviewer may submit');
  const existing=rows_('Reviews').find(r=>r.queueId===q.id);
  if(existing){
   if(q.state==='Pending'){
+   recordSubmissionAudit_(u,existing,true);
    patch_('Queue',q.id,{state:'Submitted'});
-   audit_(u,'REVIEW_SUBMITTED',existing.id);
   }
   throw Error('Already reviewed');
  }
@@ -358,18 +368,20 @@ function review_(u,d){
  if(d.version!==rub.version)throw Error('Rubric changed; reload before submitting');
  if(!Array.isArray(d.ratings)||d.ratings.some(r=>!r||typeof r!=='object'))throw Error('Ratings required');
  const calc=calculate_(rub.criteria,d.ratings),critical=d.critical===true,id=id_();
+ const autoApproved=!critical&&scoreBand_(calc.score)==='Excellent',createdAt=now_();
  const record={
   id,queueId:q.id,conversationId:c.id,staff:c.assignee,team:c.team,reviewerId:u.id,sampleType:q.sampleType,
   rubricVersion:rub.version,ratings:JSON.stringify(calc.ratings),score:calc.score,critical:critical?'yes':'no',
   criticalEvidence:critical?needed_(d.criticalEvidence,'Critical error evidence',1500):'',
   concern:needed_(d.concern,'Concern category',120),outcome:needed_(d.outcome,'Outcome',100),
   feedback:needed_(d.feedback,'Feedback',2000),positive:txt_(d.positive,1000),improvement:txt_(d.improvement,1000),
-  state:'Submitted',createdAt:now_()
+  state:autoApproved?'Approved':'Submitted',createdAt
  };
+ if(autoApproved)Object.assign(record,{approvedAt:createdAt,approvedBy:AUTO_APPROVER});
  append_('Reviews',record);
+ recordSubmissionAudit_(u,record);
  patch_('Queue',q.id,{state:'Submitted'});
- audit_(u,'REVIEW_SUBMITTED',id);
- return {id,score:calc.score};
+ return {id,score:calc.score,state:record.state};
 }
 function approve_(u,d){
  const r=find_('Reviews',d.id);

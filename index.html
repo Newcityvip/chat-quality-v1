@@ -1255,7 +1255,7 @@ function reviewForm(q){
   run(async()=>{
    const r=await raw('review',state.data);
    clearDraft(id);resetEvaluation();q.state='Submitted';
-   await updateAfterWrite('Submitted · '+r.score+'%');
+   await updateAfterWrite((r.state==='Approved'?'Approved':'Submitted')+' · '+r.score+'%');
   });
  };
  restoreDraft();draw();
@@ -1498,7 +1498,7 @@ function report(id){
  }),'Criterion details are unavailable for this review.')+
  '<div class="drawnInfo">'+detail('Concern and outcome',[r.concern,r.outcome].filter(Boolean).join(' · '))+detail('Actionable feedback',r.feedback)+detail('Positive observations',r.positive)+detail('Areas for improvement',r.improvement)+
  (r.critical==='yes'?'<div class="notice bad">'+detail('Critical failure evidence',r.criticalEvidence||'Evidence unavailable')+'</div>':'')+
- detail(r.state==='Approved'?'Approval':'Decision',r.approvedAt?[dateTime(r.approvedAt),userName(r.approvedBy),r.approvalNote].filter(Boolean).join(' · '):'Awaiting approval')+
+ detail(r.state==='Approved'?'Approval':'Decision',r.approvedAt?[dateTime(r.approvedAt),r.approvedBy==='System – Auto Approved'?r.approvedBy:userName(r.approvedBy),r.approvalNote].filter(Boolean).join(' · '):'Awaiting approval')+
  (manager()?detail('Coaching',linked.length?linked.map(coachingStatus).join(', '):'No coaching record'):'')+'</div></div>'+
  (can?'<label for="decision">Decision note</label><textarea id="decision" maxlength="1000"></textarea><div class="row"><button id="approve">Approve</button><button class="danger" id="return">Return for correction</button></div>':'')+
  (manager()&&r.state==='Approved'&&!linked.some(c=>c.state==='Open')?'<button id="newcoach">Create coaching</button>':''));
